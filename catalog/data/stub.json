@@ -1,0 +1,51 @@
+{
+  "_note": "STUB catalog for development and tests only. The real one goes in catalog/data/catalog.json.",
+  "destinations": [
+    {"id": "asheville", "name": "Asheville", "region": "North Carolina, USA", "transport_rt_usd": 320,
+     "tags": ["hiking", "nature", "food", "live_music", "art", "wellness"], "min_nights": 2, "max_nights": 5},
+    {"id": "miami", "name": "Miami", "region": "Florida, USA", "transport_rt_usd": 280,
+     "tags": ["beach", "nightlife", "food", "art", "shopping", "relaxation"], "min_nights": 2, "max_nights": 5},
+    {"id": "montreal", "name": "Montreal", "region": "Quebec, Canada", "transport_rt_usd": 260,
+     "tags": ["food", "museums", "history", "art", "nightlife", "shopping"], "min_nights": 2, "max_nights": 4}
+  ],
+  "lodgings": [
+    {"id": "asheville-cabin", "destination_id": "asheville", "name": "Blue Ridge Cabin", "tier": "mid",
+     "price_per_night_usd": 260, "sleeps": 6, "tags": ["nature", "relaxation"]},
+    {"id": "asheville-inn", "destination_id": "asheville", "name": "Downtown Grove Inn", "tier": "upscale",
+     "price_per_night_usd": 540, "sleeps": 5, "tags": ["wellness", "food"]},
+    {"id": "miami-hostel", "destination_id": "miami", "name": "South Beach Bunkhouse", "tier": "budget",
+     "price_per_night_usd": 180, "sleeps": 6, "tags": ["beach", "nightlife"]},
+    {"id": "miami-hotel", "destination_id": "miami", "name": "Biscayne Bay Suites", "tier": "upscale",
+     "price_per_night_usd": 620, "sleeps": 5, "tags": ["beach", "relaxation", "wellness"]},
+    {"id": "montreal-apartment", "destination_id": "montreal", "name": "Plateau Walk-Up Apartment", "tier": "mid",
+     "price_per_night_usd": 230, "sleeps": 5, "tags": ["food", "shopping"]},
+    {"id": "montreal-hotel", "destination_id": "montreal", "name": "Old Port Boutique Hotel", "tier": "upscale",
+     "price_per_night_usd": 480, "sleeps": 5, "tags": ["history", "art"]}
+  ],
+  "activities": [
+    {"id": "asheville-blue-ridge-hike", "destination_id": "asheville", "name": "Blue Ridge Parkway hike",
+     "tags": ["hiking", "nature"], "cost_pp_usd": 0, "duration": "full_day"},
+    {"id": "asheville-biltmore", "destination_id": "asheville", "name": "Biltmore Estate tour",
+     "tags": ["history", "art"], "cost_pp_usd": 95, "duration": "half_day"},
+    {"id": "asheville-brewery-tour", "destination_id": "asheville", "name": "South Slope brewery tour",
+     "tags": ["food", "nightlife"], "cost_pp_usd": 65, "duration": "half_day"},
+    {"id": "asheville-river-tubing", "destination_id": "asheville", "name": "French Broad River tubing",
+     "tags": ["adventure", "nature"], "cost_pp_usd": 30, "duration": "half_day"},
+    {"id": "miami-beach-day", "destination_id": "miami", "name": "South Beach day with chairs",
+     "tags": ["beach", "relaxation"], "cost_pp_usd": 40, "duration": "full_day"},
+    {"id": "miami-wynwood-walls", "destination_id": "miami", "name": "Wynwood Walls street art tour",
+     "tags": ["art"], "cost_pp_usd": 35, "duration": "half_day"},
+    {"id": "miami-little-havana-food", "destination_id": "miami", "name": "Little Havana food tour",
+     "tags": ["food", "history"], "cost_pp_usd": 75, "duration": "half_day"},
+    {"id": "miami-club-night", "destination_id": "miami", "name": "Ocean Drive club night",
+     "tags": ["nightlife", "live_music"], "cost_pp_usd": 60, "duration": "half_day"},
+    {"id": "montreal-old-port-walk", "destination_id": "montreal", "name": "Old Montreal history walk",
+     "tags": ["history"], "cost_pp_usd": 25, "duration": "half_day"},
+    {"id": "montreal-fine-arts", "destination_id": "montreal", "name": "Museum of Fine Arts",
+     "tags": ["museums", "art"], "cost_pp_usd": 30, "duration": "half_day"},
+    {"id": "montreal-food-tour", "destination_id": "montreal", "name": "Mile End bagel and market tour",
+     "tags": ["food"], "cost_pp_usd": 70, "duration": "half_day"},
+    {"id": "montreal-mont-royal", "destination_id": "montreal", "name": "Mont Royal hike and picnic",
+     "tags": ["hiking", "nature"], "cost_pp_usd": 20, "duration": "full_day"}
+  ]
+}
