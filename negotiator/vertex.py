@@ -1,12 +1,14 @@
-"""Vertex Gemini model + settings for the negotiation agents, reusing app.py's Settings."""
+"""Vertex Gemini model + settings for the negotiation agents, from core.settings."""
 
 from __future__ import annotations
 
 from agents import ModelSettings
 from agents.extensions.models.litellm_model import LitellmModel
 
-TRAVELER_MODEL = "vertex_ai/gemini-3.5-flash-lite"
-MEDIATOR_MODEL = "vertex_ai/gemini-3.5-flash"
+from core.settings import settings
+
+TRAVELER_MODEL = settings.traveler_model
+MEDIATOR_MODEL = settings.mediator_model
 
 
 def vertex_model(model_name: str) -> LitellmModel:
@@ -14,10 +16,6 @@ def vertex_model(model_name: str) -> LitellmModel:
 
 
 def vertex_model_settings() -> ModelSettings:
-    # Imported lazily: app.py will import negotiate(), so a top-level import here
-    # would be circular.
-    from app import settings
-
     return ModelSettings(
         extra_args={
             "vertex_location": settings.vertex_location,
@@ -28,6 +26,4 @@ def vertex_model_settings() -> ModelSettings:
 
 
 def model_timeout_s() -> int:
-    from app import settings
-
     return settings.model_timeout_s

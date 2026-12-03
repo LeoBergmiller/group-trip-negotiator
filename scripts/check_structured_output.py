@@ -16,9 +16,9 @@ from agents import Agent, ModelSettings, Runner, set_tracing_disabled
 from agents.extensions.models.litellm_model import LitellmModel
 from pydantic import BaseModel
 
-from app import settings  # same Vertex settings as the app
 from catalog.catalog import STUB_CATALOG, load_catalog
 from core.schemas import Proposal, TravelerVerdict
+from core.settings import settings  # same Vertex settings as the app
 
 logger = logging.getLogger("check_structured_output")
 

@@ -7,14 +7,12 @@ import logging
 import os
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 from agents import Agent, ModelSettings, Runner
 from agents.extensions.models.litellm_model import LitellmModel
-from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
@@ -29,34 +27,19 @@ from core.schemas import (
     NegotiationResult,
     Scenario,
 )
+from core.settings import configure_tracing, settings
 from core.state import NegotiationContext, visible_profile
 from devtools.fake_negotiate import fake_negotiate
 from negotiator import negotiation
 from presets.scenarios import load_scenarios
 
-load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
 
 
-@dataclass(frozen=True)
-class Settings:
-    model: str = os.getenv("MODEL_NAME", "vertex_ai/gemini-3.5-flash-lite")
-    vertex_location: str = os.getenv("VERTEX_LOCATION", "global")
-    model_timeout_s: int = int(os.getenv("MODEL_TIMEOUT_S", "90"))
-    model_num_retries: int = int(os.getenv("MODEL_NUM_RETRIES", "2"))
-    demo_event_count: int = int(os.getenv("DEMO_EVENT_COUNT", "5"))
-    demo_interval_s: float = float(os.getenv("DEMO_INTERVAL_S", "1.0"))
-    # Dev only: replace negotiate() with a scripted fake. Never on by default.
-    fake_negotiate: bool = os.getenv("FAKE_NEGOTIATE", "0") == "1"
-    fake_step_s: float = float(os.getenv("FAKE_STEP_S", "1.0"))
-    sse_keepalive_s: float = float(os.getenv("SSE_KEEPALIVE_S", "15"))
-    negotiate_timeout_s: float = float(os.getenv("NEGOTIATE_TIMEOUT_S", "270"))
-
-
-settings = Settings()
+configure_tracing(settings)
 app = FastAPI(title="Group Trip Negotiator")
 
 
