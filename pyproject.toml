@@ -1,7 +1,7 @@
 [project]
 name = "group-trip-negotiator"
 version = "0.1.0"
-requires-python = ">=3.11,<3.12"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "fastapi>=0.165.0",
     "google-cloud-aiplatform>=2.10.0",
