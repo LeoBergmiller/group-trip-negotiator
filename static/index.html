@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Group Trip Negotiator</title>
+</head>
+<body>
+  <h1>Group Trip Negotiator</h1>
+  <button id="start">Start demo stream</button>
+  <ul id="events"></ul>
+  <script>
+    const list = document.getElementById("events");
+    const add = (text) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      list.appendChild(li);
+    };
+    document.getElementById("start").addEventListener("click", () => {
+      const es = new EventSource("/api/demo-stream");
+      es.onmessage = (e) => add(e.data);
+      es.addEventListener("done", (e) => { add("done: " + e.data); es.close(); });
+      es.onerror = () => { add("stream error"); es.close(); };
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+[project]
+name = "group-trip-negotiator"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "fastapi>=0.165.0",
+    "google-cloud-aiplatform>=2.10.0",
+    "langfuse>=5.2.0",
+    "openai-agents[litellm]>=0.26.0",
+    "openinference-instrumentation-openai-agents>=2.8.7",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+    "uvicorn>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
