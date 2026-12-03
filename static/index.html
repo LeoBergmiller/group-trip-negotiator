@@ -4,24 +4,403 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Group Trip Negotiator</title>
+  <style>
+    :root {
+      --bg: #f6f7f9; --card: #fff; --ink: #1d2330; --muted: #5d6577; --line: #dfe3ea;
+      --accent: #2f5fd0; --good: #1f8a4c; --mid: #b7791f; --bad: #c53030;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+           background: var(--bg); color: var(--ink); }
+    main { max-width: 1000px; margin: 0 auto; padding: 24px 16px 64px; }
+    h1 { margin: 0 0 4px; font-size: 26px; }
+    h2 { font-size: 18px; margin: 28px 0 10px; }
+    h3 { margin: 0 0 6px; font-size: 16px; }
+    .sub { color: var(--muted); margin: 0 0 16px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+            padding: 14px 16px; margin-bottom: 12px; }
+    .scenarios { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+    .scenario { cursor: pointer; }
+    .scenario.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+    .scenario p { margin: 4px 0 10px; color: var(--muted); font-size: 14px; }
+    .traveler { border-top: 1px solid var(--line); padding: 6px 0; font-size: 13px; }
+    .traveler b { font-size: 14px; }
+    .tag { display: inline-block; background: #eef2fb; color: #2a3f73; border-radius: 999px;
+           padding: 0 8px; margin: 2px 4px 2px 0; font-size: 12px; }
+    .controls { display: flex; gap: 12px; align-items: center; margin: 18px 0; flex-wrap: wrap; }
+    button { font: inherit; padding: 8px 18px; border-radius: 8px; border: 1px solid var(--accent);
+             background: var(--accent); color: #fff; cursor: pointer; }
+    button.secondary { background: #fff; color: var(--accent); }
+    button:disabled { opacity: .5; cursor: default; }
+    #status { color: var(--muted); }
+    .round { border-left: 3px solid var(--accent); padding-left: 14px; margin: 18px 0; }
+    .round > h3 { color: var(--accent); }
+    .options { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); }
+    .option h4 { margin: 0; font-size: 16px; }
+    .meta { color: var(--muted); font-size: 13px; margin: 2px 0 8px; }
+    .days { margin: 6px 0; padding-left: 18px; font-size: 14px; }
+    .days li { margin: 2px 0; }
+    .why { font-style: italic; color: var(--muted); font-size: 13px; }
+    .chips { margin-top: 8px; min-height: 26px; }
+    .chip { display: inline-block; border-radius: 999px; padding: 1px 10px; margin: 2px 4px 2px 0;
+            font-size: 13px; color: #fff; animation: pop .25s ease-out; }
+    .chip.good { background: var(--good); } .chip.mid { background: var(--mid); } .chip.bad { background: var(--bad); }
+    @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+    .log { font-size: 14px; margin: 6px 0; }
+    .log .who { font-weight: 600; }
+    .log ul { margin: 2px 0 0; padding-left: 18px; color: var(--muted); }
+    .banner { border-radius: 10px; padding: 14px 16px; margin: 16px 0; font-weight: 500; }
+    .banner.error { background: #fdecec; border: 1px solid #f3b4b4; color: #8a1f1f; }
+    .banner.deadlock { background: #fff6e6; border: 1px solid #f1cf8f; color: #7a4d00; }
+    .banner.fake { background: #eef2fb; border: 1px dashed var(--accent); color: #2a3f73; font-size: 13px; }
+    .final { border: 2px solid var(--good); }
+    .final > h3 { color: var(--good); }
+    .summary { display: flex; gap: 24px; flex-wrap: wrap; font-size: 14px; }
+    .summary div b { display: block; font-size: 20px; }
+    details { margin-top: 40px; color: var(--muted); }
+    details ul { font-size: 13px; }
+    .hidden { display: none; }
+  </style>
 </head>
 <body>
+<main>
   <h1>Group Trip Negotiator</h1>
-  <button id="start">Start demo stream</button>
-  <ul id="events"></ul>
-  <script>
-    const list = document.getElementById("events");
-    const add = (text) => {
-      const li = document.createElement("li");
-      li.textContent = text;
-      list.appendChild(li);
-    };
-    document.getElementById("start").addEventListener("click", () => {
-      const es = new EventSource("/api/demo-stream");
-      es.onmessage = (e) => add(e.data);
-      es.addEventListener("done", (e) => { add("done: " + e.data); es.close(); });
-      es.onerror = () => { add("stream error"); es.close(); };
+  <p class="sub">Each traveler has a private agent. The agents negotiate, and a mediator picks the final trip.
+    Hard limits (budget, dates, dealbreakers) are checked by code.</p>
+
+  <h2>1. Pick a group</h2>
+  <div id="scenarios" class="scenarios"><div class="card">Loading scenarios…</div></div>
+
+  <div class="controls">
+    <button id="run" disabled>Run negotiation</button>
+    <span id="status"></span>
+  </div>
+
+  <div id="timeline"></div>
+  <div id="summary" class="card hidden"></div>
+
+  <details>
+    <summary>Diagnostics</summary>
+    <p>
+      <button class="secondary" id="demo">Start demo stream</button>
+      <button class="secondary" id="ping">Ping model</button>
+    </p>
+    <ul id="diag"></ul>
+  </details>
+</main>
+
+<script>
+/* Event payloads this page expects (core/schemas.py):
+   round_start: {round}       proposal: {round, options: Itinerary[], rejected?: [{itinerary, violations: str[]}]}
+   verdict: TravelerVerdict   critic: CriticReport        clarification: any object
+   error: {message} (may be non-fatal: the run continues until "final" or the stream ends)
+   final: NegotiationResult, plus optional binding_constraint (str) and fake (bool). */
+
+const state = { scenarios: [], catalog: null, selected: null, es: null, timer: null,
+                started: 0, rounds: {}, proposals: {}, names: {}, sawError: false };
+const $ = (id) => document.getElementById(id);
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v; else node.setAttribute(k, v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+
+const tagChips = (tags) => (tags || []).map((t) => el("span", { class: "tag" }, t.replace("_", " ")));
+
+function utcDate(iso) { return new Date(iso + "T00:00:00Z"); }
+function addDays(iso, n) { const d = utcDate(iso); d.setUTCDate(d.getUTCDate() + n); return d; }
+function fmt(d) { return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }); }
+function fmtWeekday(d) {
+  return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+}
+
+// ------------------------------------------------------------------ catalog lookups
+const lookup = { dest: {}, lodg: {}, act: {} };
+function indexCatalog(cat) {
+  cat.destinations.forEach((d) => (lookup.dest[d.id] = d));
+  cat.lodgings.forEach((l) => (lookup.lodg[l.id] = l));
+  cat.activities.forEach((a) => (lookup.act[a.id] = a));
+}
+
+// ------------------------------------------------------------------ scenario picker
+function renderScenarios() {
+  const box = $("scenarios");
+  box.replaceChildren();
+  for (const s of state.scenarios) {
+    const card = el("div", { class: "card scenario", "data-id": s.id },
+      el("h3", {}, s.title),
+      el("p", {}, s.description),
+      el("div", { class: "meta" }, `${s.nights_min}–${s.nights_max} nights`),
+      s.travelers.map((t) => el("div", { class: "traveler" },
+        el("b", {}, t.name), " · free ",
+        `${fmt(utcDate(t.available_start))} – ${fmt(utcDate(t.available_end))}`,
+        t.min_lodging_tier ? ` · ${t.min_lodging_tier}+ lodging` : "",
+        el("div", {}, tagChips(t.must_do_tags)),
+        t.soft_preferences ? el("div", { class: "why" }, t.soft_preferences) : null,
+      )),
+    );
+    card.addEventListener("click", () => select(s.id));
+    box.append(card);
+  }
+}
+
+function select(id) {
+  state.selected = id;
+  document.querySelectorAll(".scenario").forEach((c) =>
+    c.classList.toggle("selected", c.dataset.id === id));
+  $("run").disabled = !!state.es;
+}
+
+// ------------------------------------------------------------------ itinerary card
+function itineraryCard(it, extraClass = "") {
+  const dest = lookup.dest[it.destination_id];
+  const lodg = lookup.lodg[it.lodging_id];
+  const end = addDays(it.start_date, it.nights);
+  const days = [...(it.days || [])].sort((a, b) => a.day_index - b.day_index);
+  return el("div", { class: `card option ${extraClass}` },
+    el("h4", {}, dest ? `${dest.name}` : it.destination_id,
+      dest ? el("span", { class: "meta" }, ` · ${dest.region}`) : ""),
+    el("div", { class: "meta" },
+      `${fmt(utcDate(it.start_date))} → ${fmt(end)} · ${it.nights} night${it.nights === 1 ? "" : "s"}`),
+    el("div", {}, "🏨 ", lodg ? `${lodg.name} (${lodg.tier}, $${lodg.price_per_night_usd}/night)` : it.lodging_id),
+    el("ul", { class: "days" }, days.map((d) => el("li", {},
+      el("b", {}, `${fmtWeekday(addDays(it.start_date, d.day_index))}: `),
+      d.activity_ids.length
+        ? d.activity_ids.map((id) => {
+            const a = lookup.act[id];
+            return a ? `${a.name} (${a.duration === "full_day" ? "full day" : "half day"}, $${a.cost_pp_usd})` : id;
+          }).join(" + ")
+        : "free time"))),
+    it.rationale ? el("div", { class: "why" }, it.rationale) : null,
+  );
+}
+
+// ------------------------------------------------------------------ timeline
+function roundBox(n) {
+  if (!state.rounds[n]) {
+    const box = el("div", { class: "round" }, el("h3", {}, `Round ${n}`));
+    $("timeline").append(box);
+    state.rounds[n] = box;
+  }
+  return state.rounds[n];
+}
+
+const scoreClass = (s) => (s >= 7 ? "good" : s >= 4 ? "mid" : "bad");
+const nameOf = (id) => state.names[id] || id;
+
+const handlers = {
+  round_start(ev) { roundBox(ev.round); setStatus(`Round ${ev.round}: mediator is drafting options…`); },
+
+  proposal(ev) {
+    const box = roundBox(ev.round);
+    const grid = el("div", { class: "options" });
+    state.proposals[ev.round] = ev.payload.options;
+    ev.payload.options.forEach((opt, i) => {
+      const card = itineraryCard(opt);
+      card.prepend(el("div", { class: "meta" }, `Option ${i + 1}`));
+      card.append(el("div", { class: "chips", "data-round": ev.round, "data-option": i }));
+      grid.append(card);
     });
-  </script>
+    box.append(grid);
+    const rejected = ev.payload.rejected || [];
+    if (rejected.length) box.append(el("div", { class: "log" },
+      el("span", { class: "who" }, `Checker rejected ${rejected.length} option${rejected.length === 1 ? "" : "s"}:`),
+      el("ul", {}, rejected.map((r) => el("li", {},
+        `${lookup.dest[r.itinerary?.destination_id]?.name || r.itinerary?.destination_id}: `,
+        (r.violations || []).join("; "))))));
+    setStatus(ev.payload.options.length
+      ? `Round ${ev.round}: travelers are scoring ${ev.payload.options.length} options…`
+      : `Round ${ev.round}: no option passed the checker, mediator will revise…`);
+  },
+
+  verdict(ev) {
+    const v = ev.payload;
+    for (const s of v.scores || []) {
+      const chips = document.querySelector(`.chips[data-round="${ev.round}"][data-option="${s.option_index}"]`);
+      if (!chips) continue;
+      const chip = el("span", { class: `chip ${scoreClass(s.score)}` }, `${nameOf(v.traveler_id)} ${s.score}/10`);
+      if (s.objections?.length) chip.title = s.objections.join("\n");
+      chips.append(chip);
+    }
+    const notes = [
+      ...(v.scores || []).flatMap((s) => (s.objections || []).map((o) => `Option ${s.option_index + 1}: ${o}`)),
+      ...(v.concessions || []).map((c) => `Would accept: ${c}`),
+      v.follow_up_answer ? `Answer: ${v.follow_up_answer}` : null,
+    ].filter(Boolean);
+    roundBox(ev.round).append(el("div", { class: "log" },
+      el("span", { class: "who" }, `${nameOf(v.traveler_id)} responded`),
+      notes.length ? el("ul", {}, notes.map((n) => el("li", {}, n))) : null));
+  },
+
+  clarification(ev) {
+    const p = ev.payload;
+    const text = p.question || p.message || JSON.stringify(p);
+    roundBox(ev.round).append(el("div", { class: "log" },
+      el("span", { class: "who" }, "Mediator asks: "), text));
+  },
+
+  critic(ev) {
+    const c = ev.payload;
+    const issues = c.check?.violations?.length || 0;
+    roundBox(ev.round).append(el("div", { class: "log" },
+      el("span", { class: "who" }, `Critic: ${c.verdict === "pass" ? "✅ pass" : "↺ revise"}`),
+      c.fairness_score != null ? ` · fairness ${Number(c.fairness_score).toFixed(2)}` : "",
+      ` · ${issues} hard-constraint issue${issues === 1 ? "" : "s"}`,
+      c.feedback?.length ? el("ul", {}, c.feedback.map((f) => el("li", {}, f))) : null));
+  },
+
+  final(ev) {
+    const r = ev.payload;
+    const tl = $("timeline");
+    if (r.fake) tl.prepend(el("div", { class: "banner fake" },
+      "FAKE run (FAKE_NEGOTIATE=1): scripted events, no model calls, token numbers are made up."));
+    if (r.binding_constraint) {
+      tl.append(el("div", { class: "banner deadlock" }, "No trip is possible. ", el("br"), r.binding_constraint));
+    } else if (!r.itinerary) {
+      tl.append(el("div", { class: "banner deadlock" },
+        `Deadlock after ${r.rounds} round${r.rounds === 1 ? "" : "s"}: no option satisfied everyone's hard limits.`));
+    } else {
+      if (r.deadlock) tl.append(el("div", { class: "banner deadlock" },
+        "No full agreement. Showing the best checked option."));
+      const card = itineraryCard(r.itinerary, "final");
+      card.prepend(el("h3", {}, "Final itinerary"));
+      const cost = r.check && Object.values(r.check.cost_per_traveler || {})[0];
+      if (cost) card.append(el("div", { class: "meta" },
+        `Per person: $${cost.total} (travel $${cost.transport} + lodging $${cost.lodging_share} + activities $${cost.activities})`));
+      const idx = matchOption(r.itinerary);
+      const chips = el("div", { class: "chips" });
+      const lastVerdicts = latestVerdicts(r.verdicts || []);
+      for (const v of lastVerdicts) {
+        const s = idx == null ? null : (v.scores || []).find((x) => x.option_index === idx);
+        if (s) chips.append(el("span", { class: `chip ${scoreClass(s.score)}` }, `${nameOf(v.traveler_id)} ${s.score}/10`));
+      }
+      card.append(chips);
+      const conc = lastVerdicts.filter((v) => v.concessions?.length);
+      if (conc.length) card.append(el("ul", { class: "days" },
+        conc.map((v) => el("li", {}, `${nameOf(v.traveler_id)} compromised: ${v.concessions.join("; ")}`))));
+      tl.append(card);
+    }
+    finish(r);
+  },
+
+  error(ev) {
+    // Not necessarily fatal: the run keeps going until "final" or the stream closes.
+    state.sawError = true;
+    const where = ev.round ? roundBox(ev.round) : $("timeline");
+    where.append(el("div", { class: "banner error" }, "Problem: ", ev.payload.message || "unknown error"));
+  },
+};
+
+function latestVerdicts(verdicts) {
+  const byId = {};
+  for (const v of verdicts) byId[v.traveler_id] = v;  // later rounds overwrite earlier
+  return Object.values(byId);
+}
+
+// The final pick may come from an earlier round: search newest round first.
+function matchOption(it) {
+  const key = (o) => JSON.stringify([o.destination_id, o.lodging_id, o.start_date, o.nights, o.days]);
+  const rounds = Object.keys(state.proposals).map(Number).sort((a, b) => b - a);
+  for (const r of rounds) {
+    const i = state.proposals[r].findIndex((o) => key(o) === key(it));
+    if (i >= 0) return i;
+  }
+  return null;
+}
+
+// ------------------------------------------------------------------ run lifecycle
+function setStatus(text) {
+  const secs = state.started ? ((performance.now() - state.started) / 1000).toFixed(1) : "0.0";
+  $("status").textContent = `${secs}s · ${text}`;
+  $("status").dataset.text = text;
+}
+
+function finish(result) {
+  if (state.es) { state.es.close(); state.es = null; }
+  clearInterval(state.timer);
+  const secs = ((performance.now() - state.started) / 1000).toFixed(1);
+  const usage = result?.usage || [];
+  const tin = usage.reduce((a, u) => a + (u.input_tokens || 0), 0);
+  const tout = usage.reduce((a, u) => a + (u.output_tokens || 0), 0);
+  const sum = $("summary");
+  sum.replaceChildren(el("div", { class: "summary" },
+    el("div", {}, el("b", {}, `${secs}s`), "elapsed"),
+    result ? el("div", {}, el("b", {}, result.rounds), "rounds") : null,
+    el("div", {}, el("b", {}, usage.length), "model calls"),
+    el("div", {}, el("b", {}, (tin + tout).toLocaleString()), `tokens (${tin.toLocaleString()} in / ${tout.toLocaleString()} out)`),
+  ));
+  sum.classList.remove("hidden");
+  $("status").textContent = `Done in ${secs}s.`;
+  $("run").disabled = !state.selected;
+}
+
+function run() {
+  if (!state.selected || state.es) return;
+  $("timeline").replaceChildren();
+  $("summary").classList.add("hidden");
+  state.rounds = {}; state.proposals = {}; state.sawError = false;
+  const scenario = state.scenarios.find((s) => s.id === state.selected);
+  state.names = Object.fromEntries(scenario.travelers.map((t) => [t.id, t.name]));
+  state.started = performance.now();
+  $("run").disabled = true;
+  setStatus("Checking hard constraints…");
+  state.timer = setInterval(() => setStatus($("status").dataset.text || ""), 200);
+
+  const es = new EventSource(`/api/negotiate?scenario_id=${encodeURIComponent(state.selected)}`);
+  state.es = es;
+  es.onmessage = (e) => {
+    let ev;
+    try { ev = JSON.parse(e.data); } catch { return; }
+    (handlers[ev.type] || (() => {}))(ev);
+  };
+  // Close on any drop so the browser does not auto-reconnect and start a second run.
+  // The server closing the stream also lands here.
+  es.onerror = () => {
+    if (!state.es) return;
+    if (!state.sawError) handlers.error({ payload: { message: "Lost connection to the server." } });
+    finish(null);
+  };
+}
+
+// ------------------------------------------------------------------ boot
+async function boot() {
+  try {
+    const [sc, cat] = await Promise.all([
+      fetch("/api/scenarios").then((r) => r.json()),
+      fetch("/api/catalog").then((r) => r.json()),
+    ]);
+    state.scenarios = sc; indexCatalog(cat);
+    renderScenarios();
+    if (sc.length) select(sc[0].id);
+  } catch (err) {
+    $("scenarios").replaceChildren(el("div", { class: "banner error" }, `Could not load scenarios: ${err}`));
+  }
+}
+$("run").addEventListener("click", run);
+boot();
+
+// ------------------------------------------------------------------ diagnostics
+const diag = (text) => $("diag").append(el("li", {}, text));
+$("demo").addEventListener("click", () => {
+  const es = new EventSource("/api/demo-stream");
+  es.onmessage = (e) => diag(e.data);
+  es.addEventListener("done", (e) => { diag("done: " + e.data); es.close(); });
+  es.onerror = () => { diag("stream error"); es.close(); };
+});
+$("ping").addEventListener("click", async () => {
+  diag("pinging model…");
+  try {
+    const r = await fetch("/api/ping-model");
+    diag(`${r.status} ${await r.text()}`);
+  } catch (err) { diag(`ping failed: ${err}`); }
+});
+</script>
 </body>
 </html>

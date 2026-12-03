@@ -1,0 +1,75 @@
+[
+  {
+    "id": "easy",
+    "title": "Easy: food and music friends",
+    "description": "Three friends who all love good food and live music, with overlapping dates in April. They should agree quickly.",
+    "group": {
+      "nights_min": 3,
+      "nights_max": 4,
+      "travelers": [
+        {"id": "lena", "name": "Lena", "budget_max_usd": 1600,
+         "available_start": "2027-04-08", "available_end": "2027-04-15",
+         "must_do_tags": ["food", "live_music"],
+         "soft_preferences": "Wants great food and live jazz; happy in a walkable city."},
+        {"id": "marco", "name": "Marco", "budget_max_usd": 1500,
+         "available_start": "2027-04-09", "available_end": "2027-04-16",
+         "must_do_tags": ["food", "history"],
+         "soft_preferences": "Loves food tours and old neighborhoods with character."},
+        {"id": "june", "name": "June", "budget_max_usd": 1800,
+         "available_start": "2027-04-08", "available_end": "2027-04-14",
+         "must_do_tags": ["live_music"], "min_lodging_tier": "mid",
+         "soft_preferences": "Live music every night if possible, and a comfortable place to sleep."}
+      ]
+    }
+  },
+  {
+    "id": "conflict",
+    "title": "Conflict: four different trips",
+    "description": "Four friends who each picture a different trip: a beach, museums, a mountain hike, and keeping it cheap. Something will have to give.",
+    "group": {
+      "nights_min": 3,
+      "nights_max": 4,
+      "travelers": [
+        {"id": "maya", "name": "Maya", "budget_max_usd": 2200,
+         "available_start": "2027-04-14", "available_end": "2027-04-22",
+         "must_do_tags": ["beach", "relaxation"], "min_lodging_tier": "mid",
+         "soft_preferences": "Dreams of a beach and an oceanfront spa; would trade museums for sand any day."},
+        {"id": "theo", "name": "Theo", "budget_max_usd": 1400,
+         "available_start": "2027-04-15", "available_end": "2027-04-21",
+         "must_do_tags": ["museums", "history"], "min_lodging_tier": "mid",
+         "soft_preferences": "Wants big museums and history walks; finds long hikes boring."},
+        {"id": "priya", "name": "Priya", "budget_max_usd": 1200,
+         "available_start": "2027-04-15", "available_end": "2027-04-23",
+         "must_do_tags": ["hiking", "nature"],
+         "soft_preferences": "Wants at least one long hike in real mountains; dislikes shopping-heavy trips."},
+        {"id": "sam", "name": "Sam", "budget_max_usd": 650,
+         "available_start": "2027-04-16", "available_end": "2027-04-22",
+         "must_do_tags": ["food"], "dealbreaker_tags": ["nightlife"],
+         "soft_preferences": "Likes cheap, good food and low-key evenings."}
+      ]
+    }
+  },
+  {
+    "id": "impossible",
+    "title": "Impossible: no shared dates",
+    "description": "Three friends whose free weeks in March never overlap. The app should explain why and stop without calling any model.",
+    "group": {
+      "nights_min": 2,
+      "nights_max": 3,
+      "travelers": [
+        {"id": "ava", "name": "Ava", "budget_max_usd": 1500,
+         "available_start": "2027-03-01", "available_end": "2027-03-05",
+         "must_do_tags": ["art"],
+         "soft_preferences": "Galleries and a nice dinner."},
+        {"id": "ben", "name": "Ben", "budget_max_usd": 1300,
+         "available_start": "2027-03-10", "available_end": "2027-03-14",
+         "must_do_tags": ["sports"],
+         "soft_preferences": "Would love to catch a game."},
+        {"id": "cleo", "name": "Cleo", "budget_max_usd": 1700,
+         "available_start": "2027-03-20", "available_end": "2027-03-24",
+         "must_do_tags": ["wellness"],
+         "soft_preferences": "Needs a slow, restful trip."}
+      ]
+    }
+  }
+]
