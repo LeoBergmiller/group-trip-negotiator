@@ -6,7 +6,7 @@ import pytest
 from agents import AgentOutputSchema
 from pydantic import BaseModel, ValidationError
 
-from catalog.catalog import load_catalog
+from catalog.catalog import STUB_CATALOG, load_catalog
 from core.schemas import (
     DayPlan,
     FeasibleSet,
@@ -62,7 +62,7 @@ async def _noop_emit(_: object) -> None:
 
 
 def test_stub_catalog_loads() -> None:
-    cat = load_catalog()
+    cat = load_catalog(str(STUB_CATALOG))
     assert len(cat.destinations) == 3
     for d in cat.destinations:
         assert len(cat.lodgings_for(d.id)) == 2
