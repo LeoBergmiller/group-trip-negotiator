@@ -290,8 +290,12 @@ def test_model_names_read_at_build_time(monkeypatch) -> None:
         traveler_model="vertex_ai/test-traveler",
     )
     monkeypatch.setattr(settings_module, "settings", patched)
-    assert make_mediator_agent().model.model == "vertex_ai/test-mediator"
-    assert make_traveler_agent("ana").model.model == "vertex_ai/test-traveler"
+    # The provider prefix moves to custom_llm_provider so Langfuse can price calls.
+    mediator, traveler = make_mediator_agent(), make_traveler_agent("ana")
+    assert mediator.model.model == "test-mediator"
+    assert traveler.model.model == "test-traveler"
+    for agent in (mediator, traveler):
+        assert agent.model_settings.extra_args["custom_llm_provider"] == "vertex_ai"
 
 
 def test_check_options_has_no_budget_digits() -> None:
