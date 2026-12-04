@@ -1,15 +1,14 @@
-"""Tests for evals.satisfaction and constraints.oracle. No model calls."""
+"""Tests for evals.satisfaction and evals.oracle. No model calls."""
 
 import random
 import time
 from datetime import date
-from itertools import permutations, product
+from itertools import combinations, combinations_with_replacement
 
 import pytest
 
 from catalog.catalog import STUB_CATALOG, load_catalog
 from constraints.checker import check_itinerary, feasible_set
-from constraints.oracle import best_maxmin
 from core.schemas import (
     Catalog,
     DayPlan,
@@ -20,6 +19,7 @@ from core.schemas import (
     TravelerProfile,
     TravelerUtility,
 )
+from evals.oracle import best_maxmin
 from evals.satisfaction import group_scores, satisfaction
 
 
@@ -59,37 +59,48 @@ def _random_utility(rng: random.Random, tid: str, catalog: Catalog) -> TravelerU
 
 
 def test_satisfaction_formula_by_hand(stub: Catalog) -> None:
-    # montreal-food-tour [food], montreal-fine-arts [museums, art]; montreal-hotel upscale
+    # 2 nights -> 2*(2+1) = 6 half-day slots.
+    # montreal-food-tour (half, [food]) -> 1 slot of 1.0
+    # montreal-fine-arts (half, [museums, art]) -> 1 slot of (0.5 - 0.5)/2 = 0.0
+    # montreal-mont-royal (full, [hiking, nature]) -> 2 slots of (0.5 + 0)/2 = 0.25
     it = Itinerary(
         destination_id="montreal",
         start_date=date(2027, 4, 1),
         nights=2,
-        lodging_id="montreal-hotel",
+        lodging_id="montreal-hotel",  # upscale
         days=[
             DayPlan(day_index=0, activity_ids=["montreal-food-tour"]),
             DayPlan(day_index=1, activity_ids=["montreal-fine-arts"]),
+            DayPlan(day_index=2, activity_ids=["montreal-mont-royal"]),
         ],
         rationale="",
     )
     u = TravelerUtility(
         traveler_id="a",
-        tag_weights={Tag.FOOD: 1.0, Tag.MUSEUMS: 0.5, Tag.ART: -0.5},
+        tag_weights={Tag.FOOD: 1.0, Tag.MUSEUMS: 0.5, Tag.ART: -0.5, Tag.HIKING: 0.5},
         tier_weights={LodgingTier.UPSCALE: -1.0},
         destination_weights={"montreal": 0.5},
     )
-    a = (1.0 + (0.5 - 0.5) / 2) / 2  # mean of activity scores 1.0 and 0.0
-    raw = 0.6 * a + 0.2 * -1.0 + 0.2 * 0.5
+    a = (1.0 + 0.0 + 2 * 0.25) / 6  # = 0.25
+    raw = 0.6 * a + 0.2 * -1.0 + 0.2 * 0.5  # = 0.05
     assert satisfaction(it, u, stub) == pytest.approx((raw + 1) / 2)
-    assert satisfaction(it, u, stub) == pytest.approx(0.6)
+    assert satisfaction(it, u, stub) == pytest.approx(0.525)
 
 
 def test_satisfaction_bounds_and_empty_days(stub: Catalog) -> None:
+    # 1 night -> 4 slots, all filled: a full-day, then two half-days.
     it = Itinerary(
         destination_id="miami",
         start_date=date(2027, 4, 1),
-        nights=2,
+        nights=1,
         lodging_id="miami-hotel",
-        days=[DayPlan(day_index=0, activity_ids=["miami-beach-day"])],
+        days=[
+            DayPlan(day_index=0, activity_ids=["miami-beach-day"]),
+            DayPlan(
+                day_index=1,
+                activity_ids=["miami-wynwood-walls", "miami-little-havana-food"],
+            ),
+        ],
         rationale="",
     )
     best = TravelerUtility(
@@ -106,6 +117,9 @@ def test_satisfaction_bounds_and_empty_days(stub: Catalog) -> None:
     )
     assert satisfaction(it, best, stub) == pytest.approx(1.0)
     assert satisfaction(it, worst, stub) == pytest.approx(0.0)
+    # Doing less is not rewarded: half the slots empty halves A.
+    half = it.model_copy(update={"days": it.days[:1]})
+    assert satisfaction(half, best, stub) == pytest.approx((0.6 * 0.5 + 0.4 + 1) / 2)
     no_acts = it.model_copy(update={"days": []})
     neutral = TravelerUtility(traveler_id="a")
     assert satisfaction(no_acts, neutral, stub) == pytest.approx(0.5)
@@ -130,16 +144,23 @@ def test_group_scores_zeroes_min_when_hard_constraints_fail(stub: Catalog) -> No
         TravelerUtility(traveler_id="b", destination_weights={"miami": -1.0}),
     ]
     s = group_scores(it, group, us, stub)
-    assert s["hard_ok"] is False  # b's budget
-    assert s["min"] == 0.0
-    assert s["per_traveler"] == {"a": pytest.approx(0.6), "b": pytest.approx(0.4)}
-    assert s["max"] == pytest.approx(0.6)
-    assert s["spread"] == pytest.approx(0.2)
+    assert s == {  # b's budget fails, so everyone counts as 0 everywhere
+        "per_traveler": {"a": 0.0, "b": 0.0},
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0,
+        "spread": 0.0,
+        "hard_ok": False,
+    }
 
     ok_group = group.model_copy(update={"travelers": [_traveler("a"), _traveler("b")]})
     s = group_scores(it, ok_group, us, stub)
     assert s["hard_ok"] is True
+    assert s["per_traveler"] == {"a": pytest.approx(0.6), "b": pytest.approx(0.4)}
     assert s["min"] == pytest.approx(0.4)
+    assert s["mean"] == pytest.approx(0.5)
+    assert s["max"] == pytest.approx(0.6)
+    assert s["spread"] == pytest.approx(0.2)
 
 
 def test_group_scores_unknown_ids_score_zero(stub: Catalog) -> None:
@@ -159,6 +180,7 @@ def test_group_scores_unknown_ids_score_zero(stub: Catalog) -> None:
     assert s == {
         "per_traveler": {"a": 0.0, "b": 0.0},
         "min": 0.0,
+        "mean": 0.0,
         "max": 0.0,
         "spread": 0.0,
         "hard_ok": False,
@@ -171,18 +193,19 @@ def test_group_scores_unknown_ids_score_zero(stub: Catalog) -> None:
 def _naive_best(
     group: GroupRequest, catalog: Catalog, utilities: list[TravelerUtility]
 ) -> tuple[float, float]:
-    """Independent brute force: every window (all start dates), lodging, and every
-    ORDERED schedule of day blocks, scored with group_scores. Small inputs only."""
+    """Independent brute force over exactly what the checker allows: every window
+    (all start dates), lodging, and every multiset of nights + 1 day blocks, where
+    a block is an empty day, one activity, or two half-day activities. Scored with
+    group_scores, so invalid combos (repeats, budget) drop out. Small inputs only."""
     best = (-1.0, -1.0)
     fs = feasible_set(group, catalog)
     for dest_id, fd in fs.destinations.items():
         acts = [catalog.activity(a) for a in fd.activity_ids]
-        blocks = [(a.id,) for a in acts]  # any single activity is a valid day
         halves = [a.id for a in acts if a.duration == "half_day"]
-        blocks += list(permutations(halves, 2))
+        blocks = [(), *((a.id,) for a in acts), *combinations(halves, 2)]
         for w in fd.windows:
             for lodging_id in fd.lodging_ids:
-                for days in product(blocks, repeat=w.nights):
+                for days in combinations_with_replacement(blocks, w.nights + 1):
                     flat = [a for d in days for a in d]
                     if len(flat) != len(set(flat)):
                         continue
@@ -198,10 +221,8 @@ def _naive_best(
                         rationale="",
                     )
                     s = group_scores(it, group, utilities, catalog)
-                    if not s["hard_ok"]:
-                        continue
-                    mean = sum(s["per_traveler"].values()) / len(s["per_traveler"])
-                    best = max(best, (s["min"], mean))
+                    if s["hard_ok"]:
+                        best = max(best, (s["min"], s["mean"]))
     return best
 
 
@@ -225,13 +246,11 @@ def test_oracle_matches_naive_brute_force(stub: Catalog, seed: int) -> None:
     s = group_scores(it, group, us, stub)
     assert s["hard_ok"]
     assert value == pytest.approx(s["min"])
-    assert len(it.days) == it.nights
-    assert all(d.activity_ids for d in it.days)
+    assert len(it.days) <= it.nights + 1
 
     naive_min, naive_mean = _naive_best(group, stub, us)
     assert value == pytest.approx(naive_min)
-    mean = sum(s["per_traveler"].values()) / len(s["per_traveler"])
-    assert mean == pytest.approx(naive_mean)
+    assert s["mean"] == pytest.approx(naive_mean)
 
 
 def test_oracle_raises_when_infeasible(stub: Catalog) -> None:
@@ -263,8 +282,8 @@ def test_oracle_five_travelers_real_catalog_under_10s(real: Catalog, seed: int) 
 
 @pytest.mark.parametrize("seed", [3, 4])
 def test_oracle_matches_naive_on_real_catalog(real: Catalog, seed: int) -> None:
-    # 2 nights and a single shared start date keep the ordered naive search
-    # tractable on the full catalog (all destinations, ~80 day blocks each).
+    # 2 nights and a single shared start date keep the naive search tractable on
+    # the full catalog (all destinations, ~40 day blocks each, 3-day multisets).
     rng = random.Random(seed)
     group = GroupRequest(
         travelers=[
