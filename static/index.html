@@ -52,6 +52,7 @@
     .banner { border-radius: 10px; padding: 14px 16px; margin: 16px 0; font-weight: 500; }
     .banner.error { background: #fdecec; border: 1px solid #f3b4b4; color: #8a1f1f; }
     .banner.deadlock { background: #fff6e6; border: 1px solid #f1cf8f; color: #7a4d00; }
+    .banner.infeasible { background: #f3f4f7; border: 1px solid #c9cdd8; color: #333a4d; }
     .banner.fake { background: #eef2fb; border: 1px dashed var(--accent); color: #2a3f73; font-size: 13px; }
     .final { border: 2px solid var(--good); }
     .final > h3 { color: var(--good); }
@@ -94,7 +95,8 @@
    round_start: {round}       proposal: {round, options: Itinerary[], rejected?: [{itinerary, violations: str[]}]}
    verdict: TravelerVerdict   critic: CriticReport        clarification: any object
    error: {message} (may be non-fatal: the run continues until "final" or the stream ends)
-   final: NegotiationResult, plus optional binding_constraint (str) and fake (bool). */
+   final: NegotiationResult, plus optional binding_constraint (str), trace_url (str) and fake (bool).
+   Budget/dealbreaker reasons arrive already scrubbed by the server (constraints/public_text.py). */
 
 const state = { scenarios: [], catalog: null, selected: null, es: null, timer: null,
                 started: 0, rounds: {}, proposals: {}, names: {}, sawError: false };
@@ -262,7 +264,8 @@ const handlers = {
     if (r.fake) tl.prepend(el("div", { class: "banner fake" },
       "FAKE run (FAKE_NEGOTIATE=1): scripted events, no model calls, token numbers are made up."));
     if (r.binding_constraint) {
-      tl.append(el("div", { class: "banner deadlock" }, "No trip is possible. ", el("br"), r.binding_constraint));
+      // Infeasible group: the hard limits rule everything out. Not a deadlock.
+      tl.append(el("div", { class: "banner infeasible" }, "No trip is possible. ", el("br"), r.binding_constraint));
     } else if (!r.itinerary) {
       tl.append(el("div", { class: "banner deadlock" },
         `Deadlock after ${r.rounds} round${r.rounds === 1 ? "" : "s"}: no option satisfied everyone's hard limits.`));
@@ -316,6 +319,12 @@ function matchOption(it) {
 }
 
 // ------------------------------------------------------------------ run lifecycle
+// Only http(s) links from the server, never javascript: or similar.
+function safeUrl(u) {
+  try { const x = new URL(u); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; }
+  catch { return null; }
+}
+
 function setStatus(text) {
   const secs = state.started ? ((performance.now() - state.started) / 1000).toFixed(1) : "0.0";
   $("status").textContent = `${secs}s · ${text}`;
@@ -335,6 +344,7 @@ function finish(result) {
     result ? el("div", {}, el("b", {}, result.rounds), "rounds") : null,
     el("div", {}, el("b", {}, usage.length), "model calls"),
     el("div", {}, el("b", {}, (tin + tout).toLocaleString()), `tokens (${tin.toLocaleString()} in / ${tout.toLocaleString()} out)`),
+    safeUrl(result?.trace_url) ? el("div", {}, el("b", {}, el("a", { href: safeUrl(result.trace_url), target: "_blank", rel: "noopener" }, "View trace")), "Langfuse") : null,
   ));
   sum.classList.remove("hidden");
   $("status").textContent = `Done in ${secs}s.`;

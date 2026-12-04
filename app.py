@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from catalog.catalog import load_catalog
 from constraints.checker import feasible_set
+from constraints.public_text import public_payload
 from core.schemas import (
     Catalog,
     FeasibleSet,
@@ -27,10 +28,11 @@ from core.schemas import (
     NegotiationResult,
     Scenario,
 )
-from core.settings import configure_tracing, settings
+from core.settings import configure_tracing, litellm_route, settings
 from core.state import NegotiationContext, visible_profile
 from devtools.fake_negotiate import fake_negotiate
 from negotiator import negotiation
+from observability.tracing import negotiation_trace
 from presets.scenarios import load_scenarios
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -57,7 +59,8 @@ class PingModelResponse(BaseModel):
 
 @app.get("/")
 async def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    # no-cache: browsers revalidate, so a new deploy shows up without a hard refresh.
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/health")
@@ -176,40 +179,77 @@ def _log_run(scenario_id: str, payload: dict[str, Any]) -> None:
     )
 
 
+def _final_summary(payload: dict[str, Any]) -> dict[str, Any]:
+    """Root-span output: what was decided and what it cost, no private values."""
+    usage = payload.get("usage") or []
+    it = payload.get("itinerary") or {}
+    return {
+        "destination_id": it.get("destination_id"),
+        "lodging_id": it.get("lodging_id"),
+        "start_date": it.get("start_date"),
+        "nights": it.get("nights"),
+        "rounds": payload.get("rounds"),
+        "deadlock": payload.get("deadlock"),
+        "binding_constraint": payload.get("binding_constraint"),
+        "model_calls": len(usage),
+        "input_tokens": sum(u.get("input_tokens", 0) for u in usage),
+        "output_tokens": sum(u.get("output_tokens", 0) for u in usage),
+        "wall_ms": payload.get("wall_ms"),
+    }
+
+
 async def _run(
-    scenario_id: str, group: GroupRequest, queue: asyncio.Queue
+    scenario_id: str | None, group: GroupRequest, queue: asyncio.Queue
 ) -> None:
-    """Run one negotiation, pushing every event onto `queue`, then _DONE."""
+    """Run one negotiation, pushing every event onto `queue`, then _DONE.
+
+    scenario_id is None for a custom group. Every event is scrubbed of private
+    values before it is queued; the final one also carries trace_url when Langfuse
+    is on.
+    """
     start = time.perf_counter()
     sent_final = False
-
-    async def emit(ev: NegotiationEvent) -> None:
-        nonlocal sent_final
-        if ev.type == "final":
-            sent_final = True
-            _log_run(scenario_id, ev.payload)
-        await queue.put(ev)
+    label = scenario_id or "custom"
+    catalog = _catalog()
 
     try:
-        catalog = _catalog()
-        feasible = feasible_set(group, catalog)
-        if feasible.is_empty:
-            # Hard constraints already rule everything out: no model calls.
-            result = NegotiationResult(
-                itinerary=None, check=None, rounds=0, deadlock=True, verdicts=[],
-                usage=[], wall_ms=round((time.perf_counter() - start) * 1000),
-            )
-            await emit(_event("final", 0, result.model_dump(mode="json")
-                              | {"binding_constraint": feasible.binding_constraint}))
-            return
-        result = await _negotiate_fn()(group, catalog, emit)
-        if not sent_final:
-            await emit(_event("final", result.rounds, result.model_dump(mode="json")))
-    except asyncio.CancelledError:
-        raise
-    except Exception as e:  # surfaced to the UI as an event, never a mid-stream 500
-        logger.exception("negotiate failed for scenario=%s", scenario_id)
-        await queue.put(_event("error", 0, {"message": f"{type(e).__name__}: {e}"}))
+        async with negotiation_trace(scenario_id) as trace:
+
+            async def emit(ev: NegotiationEvent) -> None:
+                nonlocal sent_final
+                payload = public_payload(ev.type, ev.payload, group, catalog)
+                if ev.type == "final":
+                    sent_final = True
+                    if trace.url:
+                        payload = payload | {"trace_url": trace.url}
+                    _log_run(label, payload)
+                    trace.set_output(_final_summary(payload))
+                if payload is not ev.payload:
+                    ev = ev.model_copy(update={"payload": payload})
+                await queue.put(ev)
+
+            try:
+                feasible = feasible_set(group, catalog)
+                if feasible.is_empty:
+                    # Hard constraints rule everything out: no model calls. An
+                    # infeasible group is not a deadlock: nothing was negotiated.
+                    result = NegotiationResult(
+                        itinerary=None, check=None, rounds=0, deadlock=False,
+                        verdicts=[], usage=[],
+                        wall_ms=round((time.perf_counter() - start) * 1000),
+                    )
+                    await emit(_event("final", 0, result.model_dump(mode="json")
+                                      | {"binding_constraint": feasible.binding_constraint}))
+                    return
+                result = await _negotiate_fn()(group, catalog, emit)
+                if not sent_final:
+                    await emit(_event("final", result.rounds, result.model_dump(mode="json")))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # surfaced to the UI as an event, never a mid-stream 500
+                logger.exception("negotiate failed for scenario=%s", label)
+                trace.set_output({"error": f"{type(e).__name__}: {e}"})
+                await queue.put(_event("error", 0, {"message": f"{type(e).__name__}: {e}"}))
     finally:
         await queue.put(_DONE)
 
@@ -263,9 +303,10 @@ def _build_ping_agent() -> Agent:
     return Agent(
         name="TripPinger",
         instructions="You suggest short trips. Answer concisely.",
-        model=LitellmModel(model=settings.model, api_key="unused"),
+        model=LitellmModel(model=litellm_route(settings.model)[0], api_key="unused"),
         model_settings=ModelSettings(
             extra_args={
+                "custom_llm_provider": litellm_route(settings.model)[1],
                 "vertex_location": settings.vertex_location,
                 "timeout": settings.model_timeout_s,
                 "num_retries": settings.model_num_retries,

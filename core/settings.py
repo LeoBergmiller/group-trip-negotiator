@@ -34,14 +34,41 @@ class Settings:
     fake_step_s: float = float(os.getenv("FAKE_STEP_S", "1.0"))
     sse_keepalive_s: float = float(os.getenv("SSE_KEEPALIVE_S", "15"))
     negotiate_timeout_s: float = float(os.getenv("NEGOTIATE_TIMEOUT_S", "270"))
-    # Agents SDK trace export to OpenAI. Off by default (Langfuse will replace it).
+    # Agents SDK trace export to OpenAI. Off by default; Langfuse replaces it when set.
     tracing_enabled: bool = _env_bool("TRACING_ENABLED")
+    langfuse_configured: bool = bool(
+        os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY")
+    )
+    # Cloud Run sets K_REVISION; used as the Langfuse release.
+    release: str | None = os.getenv("K_REVISION") or None
 
 
 settings = Settings()
 
 
+def litellm_route(model_name: str) -> tuple[str, str | None]:
+    """Split "vertex_ai/gemini-3.5-flash" into ("gemini-3.5-flash", "vertex_ai").
+
+    Pass the bare name as the model and the provider as custom_llm_provider, so
+    traces carry the plain model name and Langfuse can price the call.
+    """
+    provider, sep, model = model_name.partition("/")
+    return (model, provider) if sep else (model_name, None)
+
+
 def configure_tracing(s: Settings = settings) -> None:
-    """Call once at startup. Disables the SDK's OpenAI trace export unless enabled."""
+    """Call once at startup.
+
+    With LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY set, Agents SDK runs go to
+    Langfuse (and not to OpenAI). Otherwise tracing stays disabled unless
+    TRACING_ENABLED=1.
+    """
+    if s.langfuse_configured:
+        from observability.tracing import init_langfuse
+
+        set_tracing_disabled(False)
+        init_langfuse(release=s.release)
+        return
+    logger.warning("LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY not set: Langfuse tracing is off")
     set_tracing_disabled(not s.tracing_enabled)
     logger.info("agents SDK tracing %s", "enabled" if s.tracing_enabled else "disabled")

@@ -19,7 +19,7 @@
      "price_per_night_usd": 620, "sleeps": 4, "tags": ["beach", "wellness", "relaxation"]},
 
     {"id": "chicago-hostel", "destination_id": "chicago", "name": "Wicker Park hostel private room", "tier": "budget",
-     "price_per_night_usd": 140, "sleeps": 4, "tags": ["nightlife"]},
+     "price_per_night_usd": 140, "sleeps": 4, "tags": []},
     {"id": "chicago-loop-hotel", "destination_id": "chicago", "name": "Loop business hotel", "tier": "mid",
      "price_per_night_usd": 260, "sleeps": 4, "tags": ["shopping"]},
     {"id": "chicago-gold-coast", "destination_id": "chicago", "name": "Gold Coast luxury hotel", "tier": "upscale",
@@ -33,7 +33,7 @@
      "price_per_night_usd": 480, "sleeps": 4, "tags": ["wellness", "relaxation"]},
 
     {"id": "new-orleans-hostel", "destination_id": "new-orleans", "name": "Mid-City hostel private room", "tier": "budget",
-     "price_per_night_usd": 120, "sleeps": 4, "tags": ["nightlife"]},
+     "price_per_night_usd": 120, "sleeps": 4, "tags": []},
     {"id": "new-orleans-cottage", "destination_id": "new-orleans", "name": "Marigny Creole cottage rental", "tier": "mid",
      "price_per_night_usd": 230, "sleeps": 5, "tags": ["history", "live_music"]},
     {"id": "new-orleans-garden-hotel", "destination_id": "new-orleans", "name": "Garden District boutique hotel", "tier": "upscale",
