@@ -25,7 +25,7 @@ and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 mo
 1. On the **Preset groups** tab, click **Conflict: four different trips**.
 2. Click **Run negotiation**.
 
-**You should see** (73 s measured: 2 rounds, 10 model calls, about 23k tokens):
+**You should see** (41–73 s measured over two runs: 2 rounds, 10 model calls, about 23k tokens):
 - **Rounds streaming in live.** Each round shows:
   - the mediator's options as cards, with each traveler's score out of 10 as colored chips;
   - each traveler's objections and concessions;
