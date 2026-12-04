@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from core.schemas import Activity, Catalog, Itinerary, Lodging
+from core.schemas import Activity, Catalog, FeasibleSet, Itinerary, Lodging
 
 
 def activity_line(a: Activity) -> str:
@@ -45,4 +45,40 @@ def itinerary_lines(it: Itinerary, catalog: Catalog) -> list[str]:
             for aid in day.activity_ids
         ]
         lines.append(f"  Day {day.day_index}: " + ("; ".join(acts) or "free day"))
+    return lines
+
+
+def feasible_set_lines(feasible: FeasibleSet, catalog: Catalog) -> list[str]:
+    """Compact table of the feasible set: each destination's dates, lodgings and
+    activities with names, prices, durations and tags. Ids only from `feasible`."""
+    lines: list[str] = []
+    for dest_id, fd in feasible.destinations.items():
+        d = catalog.destination(dest_id)
+        lines.append(
+            f"## {dest_id}: {d.name} ({d.region}), round-trip transport "
+            f"${d.transport_rt_usd}/person, tags: {', '.join(d.tags)}"
+        )
+        if fd.windows:
+            earliest = min(w.start_date for w in fd.windows)
+            latest_end = max(w.start_date + timedelta(days=w.nights) for w in fd.windows)
+            nights = sorted({w.nights for w in fd.windows})
+            lines.append(
+                f"dates: earliest start {earliest.isoformat()}, latest end "
+                f"{latest_end.isoformat()}, allowed nights {', '.join(map(str, nights))}"
+            )
+        lines.append("lodging id | name | tier | $/night | sleeps | tags")
+        for lid in fd.lodging_ids:
+            lg = catalog.lodging(lid)
+            lines.append(
+                f"{lid} | {lg.name} | {lg.tier} | {lg.price_per_night_usd} | "
+                f"{lg.sleeps} | {', '.join(lg.tags)}"
+            )
+        lines.append("activity id | name | duration | $/person | tags")
+        for aid in fd.activity_ids:
+            a = catalog.activity(aid)
+            lines.append(
+                f"{aid} | {a.name} | {a.duration} | {a.cost_pp_usd} | "
+                f"{', '.join(a.tags)}"
+            )
+        lines.append("")
     return lines
