@@ -1,4 +1,6 @@
-"""Negotiator tests: prompt privacy, feasible-set scoping and the loop. No model calls.
+"""Negotiator tests: prompt privacy, feasible-set scoping, effort, tool and the loop.
+
+No model calls.
 
 The checker is replaced with simple fakes so these tests do not depend on its
 implementation.
@@ -7,6 +9,7 @@ implementation.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import json
 from datetime import date
@@ -20,6 +23,7 @@ from constraints import checker
 from core.schemas import (
     CheckResult,
     CostBreakdown,
+    CriticReport,
     DayPlan,
     FeasibleDestination,
     FeasibleSet,
@@ -35,8 +39,12 @@ from core.schemas import (
     Violation,
 )
 from core.state import NegotiationContext
+from negotiator import negotiation
 from negotiator.mediator import make_mediator_agent, mediator_instructions
 from negotiator.negotiation import negotiate
+from negotiator.privacy import scrub_verdict
+from negotiator.reasoning import choose_effort
+from negotiator.tools import ANSWER_NOW, CheckLimiter, check_drafts
 from negotiator.traveler import make_traveler_agent, traveler_instructions
 
 CATALOG = load_catalog(str(STUB_CATALOG))
@@ -214,7 +222,7 @@ def test_mediator_instructions_hide_private_fields_and_persona() -> None:
         assert word not in text
     # Last round's feedback and safe violation text are there.
     assert "Ana: 3/10" in text and "ben concedes" in text
-    assert "over budget for Cat" in text and "hard no for Ben" in text
+    assert "over budget for Cat" in text and "violates a dealbreaker for Ben" in text
 
 
 def test_mediator_instructions_only_feasible_ids() -> None:
@@ -231,7 +239,12 @@ def test_mediator_instructions_only_feasible_ids() -> None:
             assert cid in text
         else:
             assert cid not in text, cid
-    assert "3 nights, start 2027-03-01..2027-03-03, 2027-03-05" in text
+    # Windows summarized, not listed one by one.
+    assert (
+        "dates: earliest start 2027-03-01, latest end 2027-03-08, allowed nights 3"
+        in text
+    )
+    assert "windows:" not in text
 
 
 @sync
@@ -243,6 +256,104 @@ async def test_agents_build_with_dynamic_instructions() -> None:
     assert "# Feasible set" in await med.get_system_prompt(wrapper)
     assert "1777" in await trav.get_system_prompt(wrapper)
     assert med.output_type is Proposal and trav.output_type is TravelerVerdict
+
+
+# --------------------------------------------------------------- mediator v2
+
+
+def test_mediator_instructions_rationale_rule_and_do_not_propose() -> None:
+    text = mediator_instructions(
+        _mediator_ctx(), do_not_propose=[("montreal", "montreal-apartment")]
+    )
+    assert "Never name whose budget or dealbreaker drove a choice" in text
+    assert "# Do not propose again" in text
+    assert "- montreal + montreal-apartment (Plateau Walk-Up Apartment)" in text
+    assert "check_options" not in text  # tool rule only when the tool is given
+    with_tool = mediator_instructions(_mediator_ctx(), with_tool=True)
+    assert "call check_options once" in with_tool
+
+
+def test_mediator_agent_effort_and_tool() -> None:
+    med = make_mediator_agent(effort="low")
+    assert med.name == "mediator[low]"
+    assert med.model_settings.reasoning.effort == "low"
+    assert [t.name for t in med.tools] == ["check_options"]
+    assert make_mediator_agent(with_tool=False).tools == []
+
+
+def test_model_names_read_at_build_time(monkeypatch) -> None:
+    from core import settings as settings_module
+
+    patched = dataclasses.replace(
+        settings_module.settings,
+        mediator_model="vertex_ai/test-mediator",
+        traveler_model="vertex_ai/test-traveler",
+    )
+    monkeypatch.setattr(settings_module, "settings", patched)
+    assert make_mediator_agent().model.model == "vertex_ai/test-mediator"
+    assert make_traveler_agent("ana").model.model == "vertex_ai/test-traveler"
+
+
+def test_check_options_has_no_budget_digits() -> None:
+    out = check_drafts(_ctx(round=1), [_miami(), _montreal()])
+    # The fake checker's detail strings contain budget figures; none may leak.
+    assert not any(ch.isdigit() for ch in out), out
+    parsed = json.loads(out)
+    assert [p["passes"] for p in parsed] == [False, True]
+    assert parsed[0]["reasons"] == ["over budget for Cat", "violates a dealbreaker for Ben"]
+
+
+# --------------------------------------------------------------- reasoning
+
+
+def _verdicts(round_scores: dict[str, list[int]]) -> list[TravelerVerdict]:
+    return [
+        TravelerVerdict(
+            traveler_id=tid,
+            scores=[
+                OptionScore(option_index=i, score=s, objections=[])
+                for i, s in enumerate(scores)
+            ],
+            concessions=[],
+        )
+        for tid, scores in round_scores.items()
+    ]
+
+
+def test_choose_effort_rules() -> None:
+    good = _verdicts({"ana": [5, 2], "ben": [7, 9]})  # best min 5
+    bad = _verdicts({"ana": [3, 1], "ben": [9, 9]})  # best min 3
+    assert choose_effort(_ctx(round=1)) == "low"
+    assert choose_effort(_ctx(round=2, verdicts=[good])) == "low"
+    assert choose_effort(_ctx(round=2, verdicts=[bad])) == "medium"
+    assert choose_effort(_ctx(round=2, verdicts=[[]])) == "medium"  # all rejected
+    # Final round: high only if no option so far reached a min of 4.
+    assert choose_effort(_ctx(round=3, verdicts=[bad, []]), max_rounds=3) == "high"
+    assert choose_effort(_ctx(round=3, verdicts=[good, bad]), max_rounds=3) == "medium"
+    assert choose_effort(_ctx(round=3, verdicts=[bad, good]), max_rounds=3) == "low"
+
+
+# --------------------------------------------------------------- privacy
+
+
+def test_scrub_verdict_removes_own_budget_only() -> None:
+    profile = _traveler("cat", budget_max_usd=750)
+    v = TravelerVerdict(
+        traveler_id="cat",
+        scores=[
+            OptionScore(
+                option_index=0,
+                score=4,
+                objections=["This busts my $750 limit", "but the $95 tour is fine"],
+            )
+        ],
+        concessions=["I could stretch to $800", "or 700 bucks", "not $1,200"],
+        follow_up_answer="My cap is $750.",
+    )
+    out = scrub_verdict(v, profile)
+    assert out.scores[0].objections == ["This busts my [private] limit", "but the $95 tour is fine"]
+    assert out.concessions == ["I could stretch to [private]", "or [private]", "not $1,200"]
+    assert out.follow_up_answer == "My cap is [private]."
 
 
 # --------------------------------------------------------------- the loop
@@ -257,32 +368,55 @@ def _result(output: object) -> SimpleNamespace:
     )
 
 
-class FakeRunner:
-    """Mediator proposes [montreal, miami]; miami fails the fake checker.
+def _montreal_b() -> Itinerary:
+    return _montreal().model_copy(update={"start_date": date(2027, 3, 3)})
 
-    Travelers' scores per round come from `scores[round]`.
+
+class FakeRunner:
+    """Mediator proposes `options` (default [montreal, miami]; miami fails the fake
+    checker). Traveler scores come from `scores[round][traveler]`: an int for every
+    option or a list per valid option. Each objection quotes the traveler's budget,
+    which the fan-out must scrub.
     """
 
-    def __init__(self, scores: dict[int, dict[str, int]], fail: dict[str, int] | None = None):
+    def __init__(
+        self,
+        scores: dict[int, dict[str, int | list[int]]],
+        fail: dict[str, int] | None = None,
+        options: list[Itinerary] | None = None,
+        traveler_delay_s: float = 0.0,
+        mediator_delay_s: dict[int, float] | None = None,
+    ):
         self.scores = scores
         self.fail = dict(fail or {})
+        self.options = options or [_montreal(), _miami()]
+        self.traveler_delay_s = traveler_delay_s
+        self.mediator_delay_s = mediator_delay_s or {}
         self.calls: list[str] = []
 
     async def run(self, agent, input, context=None, **kw):  # noqa: A002
         self.calls.append(agent.name)
         # Exercise the dynamic instructions exactly like the SDK does.
         await agent.get_system_prompt(RunContextWrapper(context))
-        if agent.name == "mediator":
-            return _result(Proposal(round=99, options=[_montreal(), _miami()]))
+        if agent.name.startswith("mediator"):
+            await asyncio.sleep(self.mediator_delay_s.get(context.round, 0))
+            return _result(Proposal(round=99, options=self.options))
+        await asyncio.sleep(self.traveler_delay_s)
         tid = agent.name.split(":")[1]
         if self.fail.get(tid, 0) > 0:
             self.fail[tid] -= 1
             raise TimeoutError("fake timeout")
-        score = self.scores[context.round][tid]
+        n = len(context.proposals[-1].options)
+        raw = self.scores[context.round][tid]
+        scores = raw if isinstance(raw, list) else [raw] * n
+        budget = PRIVATE[tid]["budget"]
         return _result(
             TravelerVerdict(
                 traveler_id="wrong-id",
-                scores=[OptionScore(option_index=0, score=score, objections=[])],
+                scores=[
+                    OptionScore(option_index=i, score=s, objections=[f"near my ${budget} cap"])
+                    for i, s in enumerate(scores)
+                ],
                 concessions=[],
             )
         )
@@ -318,6 +452,9 @@ async def test_negotiate_infeasible_makes_no_model_calls(monkeypatch) -> None:
     assert result.usage == [] and result.rounds == 0
     assert [e.type for e in events] == ["error", "final"]
     assert events[0].payload["binding_constraint"] == "Dates: Ana and Ben don't overlap"
+    final = events[1].payload
+    assert final["deadlock"] is False and final["itinerary"] is None
+    assert final["binding_constraint"] == "Dates: Ana and Ben don't overlap"
 
 
 @sync
@@ -328,21 +465,91 @@ async def test_negotiate_agrees_and_drops_invalid_option(monkeypatch) -> None:
     assert result.itinerary == _montreal()
     assert {v.traveler_id for v in result.verdicts} == {"ana", "ben", "cat"}
     assert len(result.usage) == 2 + 6  # 2 mediator calls, 3 travelers x 2 rounds
+    assert [u.agent for u in result.usage if u.agent.startswith("mediator")] == [
+        "mediator[low]",
+        "mediator[low]",  # round 1 best min was 4, not < 4
+    ]
     types = [e.type for e in events]
-    assert types[:2] == ["round_start", "proposal"] and types[-1] == "final"
+    assert types[:3] == ["round_start", "proposal", "critic"] and types[-1] == "final"
     assert types.count("verdict") == 6
     proposal = next(e for e in events if e.type == "proposal")
     assert proposal.payload["round"] == 1  # LLM said 99
+    assert proposal.payload["effort"] == "low"
     assert len(proposal.payload["options"]) == 1
+    # Browser-facing reasons do not name whose budget or dealbreaker it is.
     assert proposal.payload["rejected"][0]["violations"] == [
-        "over budget for Cat",
-        "includes a hard no for Ben",
+        "over one traveler's budget",
+        "conflicts with someone's dealbreaker",
     ]
-    # Private values never reach any event.
+    # Private values (budgets in objections included) never reach any event.
     dump = json.dumps([e.model_dump(mode="json") for e in events])
     for tid in PRIVATE:
         for s in _private_strings(tid):
             assert s not in dump
+    assert "near my [private] cap" in dump
+
+
+@sync
+async def test_critic_event_every_round(monkeypatch) -> None:
+    scores = {1: {"ana": 5, "ben": 9, "cat": 9}, 2: {"ana": 2, "ben": 2, "cat": 2}}
+    result, events = await _run(monkeypatch, FakeRunner(scores), max_rounds=2)
+    critics = [e for e in events if e.type == "critic"]
+    assert [e.round for e in critics] == [1, 2]
+    report = CriticReport.model_validate(critics[0].payload)
+    assert report.verdict == "pass" and report.fairness_score is None
+    assert report.feedback == [
+        "Miami / Biscayne Bay Suites: over one traveler's budget; "
+        "conflicts with someone's dealbreaker"
+    ]
+    assert all(v.traveler_id is None for v in report.check.violations)
+    assert "Cat" not in json.dumps(critics[0].payload)
+
+
+@sync
+async def test_all_rejected_round_critic_revises_and_bans_pair(monkeypatch) -> None:
+    runner = FakeRunner({}, options=[_miami()])
+    result, events = await _run(monkeypatch, runner, max_rounds=3)
+    critics = [CriticReport.model_validate(e.payload) for e in events if e.type == "critic"]
+    assert [c.verdict for c in critics] == ["revise", "revise", "revise"]
+    assert result.itinerary is None and result.deadlock is True
+    # Effort: low in round 1, medium after everything was rejected, high in the
+    # final round with nothing at min >= 4.
+    assert [u.agent for u in result.usage] == [
+        "mediator[low]",
+        "mediator[medium]",
+        "mediator[high]",
+    ]
+
+
+@sync
+async def test_tie_on_min_breaks_by_mean(monkeypatch) -> None:
+    # Both options have min 7; option 1 has the higher mean.
+    scores = {1: {"ana": [7, 7], "ben": [7, 9], "cat": [8, 9]}}
+    runner = FakeRunner(scores, options=[_montreal(), _montreal_b()])
+    result, _ = await _run(monkeypatch, runner)
+    assert result.itinerary == _montreal_b()
+
+
+@sync
+async def test_no_new_round_when_time_check_fails(monkeypatch) -> None:
+    # Round 1 takes ~0.2 s; before round 2, 0.2 elapsed + 0.2 last round >= 0.3.
+    scores = {1: {"ana": 2, "ben": 2, "cat": 2}, 2: {"ana": 9, "ben": 9, "cat": 9}}
+    runner = FakeRunner(scores, traveler_delay_s=0.2)
+    result, events = await _run(monkeypatch, runner, time_budget_s=0.3)
+    assert result.rounds == 1 and result.deadlock is True
+    assert [e.type for e in events].count("round_start") == 1
+
+
+@sync
+async def test_mediator_timeout_ends_with_best_so_far(monkeypatch) -> None:
+    monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_S", 0.1)
+    scores = {1: {"ana": 5, "ben": 9, "cat": 9}}
+    runner = FakeRunner(scores, mediator_delay_s={2: 1.0})
+    result, events = await _run(monkeypatch, runner)
+    assert result.deadlock is True and result.itinerary == _montreal()
+    assert result.rounds == 2
+    assert any(e.type == "error" and "timed out" in e.payload["message"] for e in events)
+    assert events[-1].type == "final"
 
 
 @sync
@@ -364,3 +571,32 @@ async def test_traveler_failure_retries_then_skips(monkeypatch) -> None:
     assert {v.traveler_id for v in result.verdicts} == {"ana", "ben"}
     errors = [e for e in events if e.type == "error"]
     assert len(errors) == 1 and errors[0].payload["traveler_id"] == "cat"
+
+
+def test_check_options_call_cap() -> None:
+    ctx = _ctx(round=1)
+    limiter = CheckLimiter()
+    first = limiter(ctx, [_miami(), _montreal()])
+    assert "Give your answer now" not in first  # failures to fix
+    second = limiter(ctx, [_miami()])
+    assert second.endswith("Last check: drop any failing option and give your answer now.")
+    assert limiter(ctx, [_montreal()]) == ANSWER_NOW
+    assert CheckLimiter()(ctx, [_montreal()]).endswith("All options pass. Give your answer now.")
+    # Each mediator agent gets its own counter.
+    assert make_mediator_agent().tools[0] is not make_mediator_agent().tools[0]
+
+
+@sync
+async def test_default_mediator_has_no_tool(monkeypatch) -> None:
+    seen: list[list[str]] = []
+    runner = FakeRunner({1: {"ana": 7, "ben": 7, "cat": 7}})
+    original = runner.run
+
+    async def run(agent, input, context=None, **kw):  # noqa: A002
+        if agent.name.startswith("mediator"):
+            seen.append([t.name for t in agent.tools])
+        return await original(agent, input, context=context, **kw)
+
+    runner.run = run
+    await _run(monkeypatch, runner)
+    assert seen == [[]]
