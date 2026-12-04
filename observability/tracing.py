@@ -66,9 +66,15 @@ async def _trace_url(trace_id: str | None) -> str | None:
 
 
 @asynccontextmanager
-async def negotiation_trace(scenario_id: str | None) -> AsyncIterator[RunTrace]:
+async def negotiation_trace(
+    scenario_id: str | None, *, public: bool = False
+) -> AsyncIterator[RunTrace]:
     """Root span "negotiate" for one run. input = scenario id or "custom";
-    session = the same value. Call set_output() with the final summary."""
+    session = the same value. Call set_output() with the final summary.
+
+    public=True makes the trace viewable by anyone with its link (graders without a
+    Langfuse account). Pass it ONLY for preset scenarios: a custom group's trace holds
+    real people's private fields, and a published trace cannot be unpublished."""
     if _client is None:
         yield RunTrace()
         return
@@ -79,6 +85,8 @@ async def negotiation_trace(scenario_id: str | None) -> AsyncIterator[RunTrace]:
         _client.start_as_current_observation(name="negotiate", input=label) as span,
         propagate_attributes(session_id=label, trace_name="negotiate"),
     ):
+        if public:
+            span.set_trace_as_public()
         yield RunTrace(url=await _trace_url(_client.get_current_trace_id()), _span=span)
 
 

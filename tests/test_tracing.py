@@ -46,3 +46,45 @@ def test_negotiation_trace_is_noop_without_langfuse() -> None:
             return t.url
 
     assert asyncio.run(go()) is None
+
+
+class _FakeSpan:
+    def __init__(self) -> None:
+        self.public = False
+
+    def set_trace_as_public(self) -> None:
+        self.public = True
+
+    def update(self, **kw) -> None:
+        pass
+
+
+class _FakeClient:
+    def __init__(self) -> None:
+        self.span = _FakeSpan()
+
+    def start_as_current_observation(self, **kw):
+        from contextlib import nullcontext
+
+        return nullcontext(self.span)
+
+    def get_current_trace_id(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_trace_is_public_only_when_asked(monkeypatch: pytest.MonkeyPatch, public: bool) -> None:
+    from contextlib import nullcontext
+
+    import langfuse
+
+    fake = _FakeClient()
+    monkeypatch.setattr(tracing, "_client", fake)
+    monkeypatch.setattr(langfuse, "propagate_attributes", lambda **kw: nullcontext())
+
+    async def go():
+        async with tracing.negotiation_trace(None if not public else "easy", public=public):
+            pass
+
+    asyncio.run(go())
+    assert fake.span.public is public
