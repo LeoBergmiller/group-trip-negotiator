@@ -10,6 +10,7 @@ from agents import Runner
 
 from core.schemas import NegotiationEvent, Proposal, TravelerVerdict, Usage
 from core.state import NegotiationContext
+from negotiator.privacy import scrub_verdict
 from negotiator.traveler import make_traveler_agent
 from negotiator.vertex import model_timeout_s
 
@@ -47,7 +48,10 @@ async def _call_once(
         )
     )
     verdict = result.final_output_as(TravelerVerdict, raise_if_incorrect_type=True)
-    return _validated(verdict, traveler_id, n_options)
+    # Scrub before the verdict is stored, emitted or shown to the mediator.
+    return scrub_verdict(
+        _validated(verdict, traveler_id, n_options), ctx.group.traveler(traveler_id)
+    )
 
 
 async def _call_with_retry(
