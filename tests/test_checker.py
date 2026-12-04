@@ -343,3 +343,22 @@ def test_feasible_set_fast_on_real_catalog() -> None:
     start = time.perf_counter()
     feasible_set(g, cat)
     assert time.perf_counter() - start < 1.0
+
+
+def test_dates_conflict_hides_private_ranges() -> None:
+    private = ["budget_max_usd", "available_start", "available_end"]
+    g = _group(
+        _t("sam", available_start=date(2027, 3, 3), available_end=date(2027, 3, 6),
+           private_fields=private),
+        _t("ana", available_start=date(2027, 3, 10), available_end=date(2027, 3, 14)),
+    )
+    assert feasible_set(g, CAT).binding_constraint == (
+        "Dates: Sam and Ana (Mar 10–14) don't overlap"
+    )
+    g = _group(
+        _t("sam", available_start=date(2027, 3, 3), available_end=date(2027, 3, 6),
+           private_fields=private),
+        _t("ana", available_start=date(2027, 3, 5), available_end=date(2027, 3, 14)),
+    )
+    msg = feasible_set(g, CAT).binding_constraint
+    assert msg == "Dates: the time everyone is free is shorter than the 2-night minimum"

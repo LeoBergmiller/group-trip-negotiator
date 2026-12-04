@@ -284,8 +284,23 @@ def _fmt_range(start: date, end: date) -> str:
     return f"{_fmt_day(start)}–{_fmt_day(end)}"
 
 
+def _dates_private(t: TravelerProfile) -> bool:
+    return bool({"available_start", "available_end"} & set(t.private_fields))
+
+
+def _who_free(t: TravelerProfile) -> str:
+    """'Ava (Mar 1–5)', or just 'Ava' when Ava marked her dates private."""
+    if _dates_private(t):
+        return t.name
+    return f"{t.name} ({_fmt_range(t.available_start, t.available_end)})"
+
+
 def _dates_conflict(group: GroupRequest) -> str | None:
-    """A message if no stay of at least nights_min fits everyone's availability."""
+    """A message if no stay of at least nights_min fits everyone's availability.
+
+    Names people (dates aren't private by default), but never prints the range of a
+    traveler who marked their dates private.
+    """
     ts = group.travelers
     latest = max(ts, key=lambda t: t.available_start)
     earliest = min(ts, key=lambda t: t.available_end)
@@ -293,18 +308,22 @@ def _dates_conflict(group: GroupRequest) -> str | None:
     if start + timedelta(days=group.nights_min) <= end:
         return None
     if latest is earliest:
+        if _dates_private(latest):
+            return (
+                f"Dates: {latest.name}'s free time is shorter than the "
+                f"{group.nights_min}-night minimum"
+            )
         return (
             f"Dates: {latest.name} is only free "
             f"{_fmt_range(latest.available_start, latest.available_end)}, shorter "
             f"than the {group.nights_min}-night minimum"
         )
     if start >= end:
+        return f"Dates: {_who_free(earliest)} and {_who_free(latest)} don't overlap"
+    if _dates_private(latest) or _dates_private(earliest):
         return (
-            f"Dates: {earliest.name} "
-            f"({_fmt_range(earliest.available_start, earliest.available_end)}) and "
-            f"{latest.name} "
-            f"({_fmt_range(latest.available_start, latest.available_end)}) "
-            "don't overlap"
+            "Dates: the time everyone is free is shorter than the "
+            f"{group.nights_min}-night minimum"
         )
     return (
         f"Dates: everyone is free only {_fmt_range(start, end)} "
