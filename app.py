@@ -241,7 +241,8 @@ async def _run(
                         wall_ms=round((time.perf_counter() - start) * 1000),
                     )
                     await emit(_event("final", 0, result.model_dump(mode="json")
-                                      | {"binding_constraint": feasible.binding_constraint}))
+                                      | {"binding_constraint": feasible.binding_constraint,
+                                         "stop_reason": "infeasible"}))
                     return
                 result = await _negotiate_fn()(group, catalog, emit)
                 if not sent_final:

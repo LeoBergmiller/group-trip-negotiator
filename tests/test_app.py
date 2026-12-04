@@ -148,6 +148,7 @@ def test_impossible_stops_without_calling_negotiate(
     p = events[0]["payload"]
     # Infeasible is not a deadlock: nothing was negotiated.
     assert p["itinerary"] is None and p["deadlock"] is False and p["usage"] == []
+    assert p["stop_reason"] == "infeasible"
     assert p["binding_constraint"].startswith("Dates: Ava")
     assert "trace_url" not in p  # Langfuse is off in tests
 
