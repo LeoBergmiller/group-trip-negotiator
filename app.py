@@ -15,7 +15,7 @@ from agents import Agent, ModelSettings, Runner
 from agents.extensions.models.litellm_model import LitellmModel
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from catalog.catalog import load_catalog
 from constraints.checker import feasible_set
@@ -24,6 +24,7 @@ from core.schemas import (
     Catalog,
     FeasibleSet,
     GroupRequest,
+    IntakeResult,
     NegotiationEvent,
     NegotiationResult,
     Scenario,
@@ -32,6 +33,7 @@ from core.settings import configure_tracing, litellm_route, settings
 from core.state import NegotiationContext, visible_profile
 from devtools.fake_negotiate import fake_negotiate
 from negotiator import negotiation
+from negotiator.intake import MAX_TEXT_CHARS, parse_traveler
 from observability.tracing import negotiation_trace
 from presets.scenarios import load_scenarios
 
@@ -254,7 +256,9 @@ async def _run(
         await queue.put(_DONE)
 
 
-async def _negotiation_stream(scenario_id: str, group: GroupRequest) -> AsyncIterator[str]:
+async def _negotiation_stream(
+    scenario_id: str | None, group: GroupRequest
+) -> AsyncIterator[str]:
     queue: asyncio.Queue = asyncio.Queue()
     task = asyncio.create_task(_run(scenario_id, group, queue))
     loop = asyncio.get_running_loop()
@@ -263,7 +267,7 @@ async def _negotiation_stream(scenario_id: str, group: GroupRequest) -> AsyncIte
         while True:
             remaining = deadline - loop.time()
             if remaining <= 0:
-                logger.warning("negotiate timed out for scenario=%s", scenario_id)
+                logger.warning("negotiate timed out for scenario=%s", scenario_id or "custom")
                 yield _sse_event(_event("error", 0, {
                     "message": f"Timed out after {settings.negotiate_timeout_s:.0f} s."
                 }))
@@ -294,6 +298,35 @@ async def negotiate_stream(scenario_id: str) -> StreamingResponse:
         media_type="text/event-stream",
         headers=SSE_HEADERS,
     )
+
+
+@app.post("/api/negotiate")
+async def negotiate_custom(group: GroupRequest) -> StreamingResponse:
+    """Custom group: the GroupRequest comes in the JSON body, never in the URL, so
+    budgets and dealbreakers stay out of request logs. Same SSE events as GET."""
+    return StreamingResponse(
+        _negotiation_stream(None, group),
+        media_type="text/event-stream",
+        headers=SSE_HEADERS,
+    )
+
+
+# --------------------------------------------------------------------- intake
+
+
+class IntakeRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
+
+
+@app.post("/api/intake")
+async def intake(req: IntakeRequest) -> IntakeResult:
+    """One traveler's free text -> a parsed profile, or questions to answer first."""
+    try:
+        return await parse_traveler(req.name, req.text)
+    except Exception as e:  # model/API failure: the text itself is never logged
+        logger.exception("intake call failed")
+        raise HTTPException(status_code=502, detail="The intake model call failed.") from e
 
 
 # ------------------------------------------------------------------ model ping

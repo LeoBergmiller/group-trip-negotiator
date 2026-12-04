@@ -2,15 +2,147 @@
 
 from __future__ import annotations
 
-from core.schemas import IntakeResult
+import asyncio
+import logging
+import re
+import time
+from datetime import date
+
+from agents import Agent, Runner
+from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
+from pydantic import ValidationError
+
+from catalog.catalog import load_catalog
+from core.schemas import IntakeResult, Tag
+from negotiator.vertex import traveler_model_name, vertex_model, vertex_model_settings
+
+logger = logging.getLogger(__name__)
+
+INTAKE_TIMEOUT_S = 15.0
+MAX_TEXT_CHARS = 2000
+
+RETRY_QUESTION = (
+    "Sorry, I couldn't read that description. Could you restate your budget, the "
+    "dates you're free, and what you'd like to do?"
+)
+NO_BUDGET_QUESTION = "What is the most you can spend on this trip, in US dollars?"
+
+# Words that can carry a budget without digits ("eight hundred", "two grand").
+_NUMBER_WORDS = re.compile(
+    r"\b(hundred|thousand|grand|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b",
+    re.IGNORECASE,
+)
 
 
-async def parse_traveler(name: str, text: str) -> IntakeResult:
+def intake_instructions(name: str, today: date) -> str:
+    destinations = "\n".join(
+        f"- {d.id}: {d.name}" for d in load_catalog().destinations
+    )
+    tags = ", ".join(t.value for t in Tag)
+    return f"""You read one traveler's own description of what they want from a group trip
+and fill in their profile. The traveler is {name}. Today is {today.isoformat()} ({today:%A}).
+
+Only three things are required: a budget, a start date and an end date. Everything
+else is optional: leave it empty if not mentioned, and never ask about it.
+
+Return exactly one of:
+- parsed: the profile, when the budget and both dates can be worked out, or
+- questions: one short question per missing or unclear REQUIRED item (budget or
+  dates only), and parsed = null.
+
+Rules:
+- budget_max_usd: the most they will spend in total, in whole US dollars. "$800 max",
+  "no more than 800 bucks", "around 1.2k tops" are all budgets. Never guess a budget
+  that was not stated; ask instead.
+- available_start / available_end: the first and last day they are free (inclusive),
+  as YYYY-MM-DD. Resolve relative dates from today; always pick the next future
+  occurrence (e.g. "first week of March" is March 1-7 of the next March to come).
+  "the week of X" is X to X+6 days. A month alone ("sometime in April") or a season
+  is unclear: ask. If only one end of the range is known, ask.
+- must_do_tags: things they clearly want, using only these tags: {tags}.
+  must_do_notes: specific wishes that no tag captures, in a few words each.
+- dealbreaker_tags: things they refuse or hate, even if said casually ("I can't stand
+  clubs" means nightlife). Only these tags.
+- dealbreaker_destination_ids: places they refuse to go, using only these ids:
+{destinations}
+- min_lodging_tier: budget, mid or upscale, only if they say what standard of place
+  they need (e.g. "no hostels" means mid). Otherwise null.
+- soft_preferences: one or two sentences of their OTHER preferences (pace, vibe,
+  food style). It is shared with the group, so never mention their budget or any
+  amount, their dates, or anything they refuse or dislike: those go only in the
+  fields above. Empty if nothing else was said.
+- name: "{name}".
+Never ask about tags, lodging, dealbreakers or preferences. Do not invent anything
+that was not said."""
+
+
+def make_intake_agent(name: str, today: date) -> Agent:
+    return Agent(
+        name="intake",
+        instructions=intake_instructions(name, today),
+        model=vertex_model(traveler_model_name()),
+        model_settings=vertex_model_settings(),
+        output_type=IntakeResult,
+    )
+
+
+def _budget_stated(text: str) -> bool:
+    """Cheap guard against an invented budget: the text must contain a number."""
+    return bool(re.search(r"\d", text) or _NUMBER_WORDS.search(text))
+
+
+def _clean(result: IntakeResult, name: str, text: str) -> IntakeResult:
+    """Force the given name, keep only catalog destination ids, and refuse a budget
+    when the text has no number in it at all."""
+    if result.parsed is None:
+        return result
+    if not _budget_stated(text):
+        return IntakeResult(questions=[NO_BUDGET_QUESTION])
+    known = {d.id for d in load_catalog().destinations}
+    parsed = result.parsed.model_copy(update={
+        "name": name,
+        "dealbreaker_destination_ids": [
+            d for d in result.parsed.dealbreaker_destination_ids if d in known
+        ],
+    })
+    return IntakeResult(parsed=parsed)
+
+
+async def parse_traveler(
+    name: str, text: str, *, today: date | None = None
+) -> IntakeResult:
     """Parse one traveler's private chat text into a ParsedTraveler or questions.
 
     Called by the UI (once per traveler, before negotiation) and by the intake
     evals. One model call with output_type=IntakeResult, target under 15 s. Sees
     only this traveler's own text: must never receive another traveler's input,
     and must never guess a budget or dates that were not stated (ask instead).
+    `today` defaults to the real date; evals pin it so relative dates are stable.
     """
-    raise NotImplementedError
+    name, text = name.strip(), text.strip()[:MAX_TEXT_CHARS]
+    if not text:
+        return IntakeResult(questions=[
+            "Tell us your budget, the dates you're free, and what you'd like to do."
+        ])
+    agent = make_intake_agent(name, today or date.today())
+    start = time.perf_counter()
+    try:
+        result = await asyncio.wait_for(
+            Runner.run(agent, text), timeout=INTAKE_TIMEOUT_S
+        )
+        out = result.final_output_as(IntakeResult, raise_if_incorrect_type=True)
+    except (ModelBehaviorError, MaxTurnsExceeded, ValidationError, TypeError) as e:
+        # Bad or schema-invalid output (incl. IntakeResult's exactly-one rule).
+        logger.warning("intake failed for %s: %r", name, e)
+        return IntakeResult(questions=[RETRY_QUESTION])
+    except TimeoutError:
+        logger.warning("intake timed out for %s after %.0f s", name, INTAKE_TIMEOUT_S)
+        return IntakeResult(questions=[RETRY_QUESTION])
+    usage = result.context_wrapper.usage
+    logger.info(
+        "intake latency=%dms in=%d out=%d parsed=%s",
+        round((time.perf_counter() - start) * 1000),
+        usage.input_tokens, usage.output_tokens, out.parsed is not None,
+    )
+    return _clean(out, name, text)
