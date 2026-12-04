@@ -278,21 +278,29 @@ def check_itinerary(
 # ------------------------------------------------------------------ feasible_set
 
 
-def _names(travelers: Iterable[TravelerProfile]) -> str:
-    names = [t.name for t in travelers]
-    if len(names) <= 2:
-        return " and ".join(names)
-    return ", ".join(names[:-1]) + f", and {names[-1]}"
-
-
 def _fmt_range(start: date, end: date) -> str:
     if (start.year, start.month) == (end.year, end.month):
         return f"{_fmt_day(start)}–{end.day}"
     return f"{_fmt_day(start)}–{_fmt_day(end)}"
 
 
+def _dates_private(t: TravelerProfile) -> bool:
+    return bool({"available_start", "available_end"} & set(t.private_fields))
+
+
+def _who_free(t: TravelerProfile) -> str:
+    """'Ava (Mar 1–5)', or just 'Ava' when Ava marked her dates private."""
+    if _dates_private(t):
+        return t.name
+    return f"{t.name} ({_fmt_range(t.available_start, t.available_end)})"
+
+
 def _dates_conflict(group: GroupRequest) -> str | None:
-    """A message if no stay of at least nights_min fits everyone's availability."""
+    """A message if no stay of at least nights_min fits everyone's availability.
+
+    Names people (dates aren't private by default), but never prints the range of a
+    traveler who marked their dates private.
+    """
     ts = group.travelers
     latest = max(ts, key=lambda t: t.available_start)
     earliest = min(ts, key=lambda t: t.available_end)
@@ -300,18 +308,22 @@ def _dates_conflict(group: GroupRequest) -> str | None:
     if start + timedelta(days=group.nights_min) <= end:
         return None
     if latest is earliest:
+        if _dates_private(latest):
+            return (
+                f"Dates: {latest.name}'s free time is shorter than the "
+                f"{group.nights_min}-night minimum"
+            )
         return (
             f"Dates: {latest.name} is only free "
             f"{_fmt_range(latest.available_start, latest.available_end)}, shorter "
             f"than the {group.nights_min}-night minimum"
         )
     if start >= end:
+        return f"Dates: {_who_free(earliest)} and {_who_free(latest)} don't overlap"
+    if _dates_private(latest) or _dates_private(earliest):
         return (
-            f"Dates: {earliest.name} "
-            f"({_fmt_range(earliest.available_start, earliest.available_end)}) and "
-            f"{latest.name} "
-            f"({_fmt_range(latest.available_start, latest.available_end)}) "
-            "don't overlap"
+            "Dates: the time everyone is free is shorter than the "
+            f"{group.nights_min}-night minimum"
         )
     return (
         f"Dates: everyone is free only {_fmt_range(start, end)} "
@@ -356,37 +368,26 @@ def _explain(
 ) -> str:
     if not reasons:
         return "Catalog: there are no destinations to choose from"
+    # Only dates may name people; budgets, dealbreakers and lodging requirements are private.
     kinds = {kind for kind, _ in reasons.values()}
     if len(kinds) == 1:
         kind = kinds.pop()
-        involved = [ts for _, ts in reasons.values()]
-        # Travelers blocking every destination, else anyone blocking some.
-        common = [t for t in involved[0] if all(t in ts for ts in involved)]
-        who = common or list(
-            {t.id: t for ts in involved for t in ts}.values()
-        )
         if kind == "budget":
-            caps = [f"{t.name}'s ${t.budget_max_usd}" for t in who]
-            noun = "cap" if len(caps) == 1 else "caps"
-            joined = caps[0] if len(caps) == 1 else ", ".join(caps[:-1]) + f" and {caps[-1]}"
-            return f"Budget: no destination fits {joined} {noun}"
+            return "Budget: at least one traveler's budget rules out every destination."
         if kind == "dealbreaker":
-            return f"Dealbreakers: {_names(who)} rule out every destination"
+            return "Dealbreakers: every destination is ruled out by someone's dealbreakers."
         if kind == "lodging":
             return (
-                f"Lodging: no destination has lodging that meets {_names(who)}'s "
-                "tier and tag requirements"
+                "Lodging: no destination has lodging that meets everyone's tier and "
+                "tag requirements."
             )
         if kind == "nights":
             return (
                 f"Nights: the group's {group.nights_min}-{group.nights_max} nights "
-                "don't fit any destination's stay limits"
+                "don't fit any destination's stay limits."
             )
-    parts = []
-    for dest_id, (kind, ts) in reasons.items():
-        name = catalog.destination(dest_id).name
-        parts.append(f"{name} ({kind}: {_names(ts)})" if ts else f"{name} ({kind})")
-    return "No destination works for everyone: " + "; ".join(parts)
+    parts = [f"{catalog.destination(d).name} ({kind})" for d, (kind, _) in reasons.items()]
+    return "No destination works for everyone: " + "; ".join(parts) + "."
 
 
 def feasible_set(group: GroupRequest, catalog: Catalog) -> FeasibleSet:
@@ -398,9 +399,12 @@ def feasible_set(group: GroupRequest, catalog: Catalog) -> FeasibleSet:
     mediator's prompt, so it must contain ids only, never any traveler's budget or
     dealbreakers.
 
+    A lodging is dropped when transport + its share for the shortest valid window
+    already exceeds some traveler's budget.
+
     `binding_constraint` is set only when the set is empty (so negotiation never
-    starts). It names travelers and may state a budget cap, so show it to the
-    group, but never put it in an agent's prompt.
+    starts). Only a dates conflict names travelers; it never states a budget or a
+    dealbreaker. Still, keep it out of agents' prompts.
     """
     conflict = _dates_conflict(group)
     if conflict:
@@ -432,13 +436,18 @@ def feasible_set(group: GroupRequest, catalog: Catalog) -> FeasibleSet:
             reasons[dest.id] = ("lodging", fails)
             continue
         shortest = min(w.nights for w in windows)
-        floor = dest.transport_rt_usd + min(
-            _lodging_share(x, shortest, n) for x in lodgings
-        )
-        broke = [t for t in group.travelers if floor > t.budget_max_usd]
-        if broke:
-            reasons[dest.id] = ("budget", broke)
+        floor = {
+            x.id: dest.transport_rt_usd + _lodging_share(x, shortest, n) for x in lodgings
+        }
+        tightest = min(t.budget_max_usd for t in group.travelers)
+        affordable = [x for x in lodgings if floor[x.id] <= tightest]
+        if not affordable:
+            cheapest = min(floor.values())
+            reasons[dest.id] = (
+                "budget", [t for t in group.travelers if cheapest > t.budget_max_usd]
+            )
             continue
+        lodgings = affordable
         result[dest.id] = FeasibleDestination(
             lodging_ids=[x.id for x in lodgings],
             activity_ids=[

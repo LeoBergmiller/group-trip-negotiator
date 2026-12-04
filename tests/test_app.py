@@ -70,6 +70,11 @@ def test_feasibility_of_presets() -> None:
     conflict = feasible_set(by_id["conflict"].group, cat)
     assert not conflict.is_empty
     assert "san-juan" not in conflict.destinations  # tight budget rules out the beach
+    lodgings = {x for fd in conflict.destinations.values() for x in fd.lodging_ids}
+    # Transport + lodging share for 3 nights is over Sam's budget (740 and 668 > 650):
+    # never sent to the mediator. new-orleans-cottage is 503, so it stays.
+    assert not {"asheville-spa-inn", "new-orleans-garden-hotel"} & lodgings
+    assert {"asheville-mountain-cabin", "new-orleans-cottage", "philadelphia-inn"} <= lodgings
     impossible = feasible_set(by_id["impossible"].group, cat)
     assert impossible.is_empty
     assert impossible.binding_constraint == (
@@ -141,8 +146,10 @@ def test_impossible_stops_without_calling_negotiate(
     events, _ = _stream(client, "impossible")
     assert [e["type"] for e in events] == ["final"]
     p = events[0]["payload"]
-    assert p["deadlock"] is True and p["usage"] == []
+    # Infeasible is not a deadlock: nothing was negotiated.
+    assert p["itinerary"] is None and p["deadlock"] is False and p["usage"] == []
     assert p["binding_constraint"].startswith("Dates: Ava")
+    assert "trace_url" not in p  # Langfuse is off in tests
 
 
 def test_exception_becomes_error_event(
@@ -213,3 +220,92 @@ def test_fake_options_pass_checker() -> None:
         for opt in proposal.payload["options"]:
             assert check_itinerary(Itinerary.model_validate(opt), s.group, cat).ok
         assert result.itinerary is not None
+
+
+# ---------------------------------------------------------------- privacy in events
+
+
+def _leaky_negotiate(group, catalog, emit, **k):
+    """Emits what the real negotiator might: owner names and amounts in reasons."""
+    over = Itinerary.model_validate({
+        "destination_id": "chicago", "start_date": "2027-04-16", "nights": 4,
+        "lodging_id": "chicago-gold-coast", "days": [], "rationale": "x",
+    })
+    check = check_itinerary(over, group, catalog)
+    assert {v.kind for v in check.violations} == {"budget"}
+
+    async def run():
+        await emit(NegotiationEvent(type="proposal", round=1, ts=0, payload={
+            "round": 1, "options": [],
+            "rejected": [{"itinerary": over.model_dump(mode="json"),
+                          "violations": ["over budget for Sam"]},
+                         {"itinerary": {"bad": 1},
+                          "violations": ["includes a hard no for Sam", "over Sam's budget"]}],
+        }))
+        await emit(NegotiationEvent(type="critic", round=1, ts=0, payload={
+            "check": check.model_dump(mode="json"), "fairness_score": None,
+            "verdict": "revise", "feedback": ["Option 1 is over budget for Sam",
+                                              "dates don't fit Theo"],
+        }))
+        return await fake_negotiate(group, catalog, emit, step_s=0)
+
+    return run()
+
+
+def test_events_hide_budget_and_dealbreaker_owners(
+    client: TestClient, fast, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fast(fake_negotiate=False)
+    monkeypatch.setattr(negotiation, "negotiate", _leaky_negotiate)
+    with client.stream("GET", "/api/negotiate?scenario_id=conflict") as r:
+        raw = "".join(r.iter_lines())
+    events = [json.loads(x) for x in raw.split("data: ")[1:]]
+    proposal = next(e for e in events if e["type"] == "proposal")
+    assert proposal["payload"]["rejected"][0]["violations"] == ["over one traveler's budget"]
+    assert proposal["payload"]["rejected"][1]["violations"] == [
+        "conflicts with someone's dealbreaker", "over one traveler's budget",
+    ]
+    critic = next(e for e in events if e["type"] == "critic")
+    assert critic["payload"]["feedback"] == [
+        "Option 1 is over one traveler's budget", "dates don't fit Theo",
+    ]
+    for v in critic["payload"]["check"]["violations"]:
+        assert v["traveler_id"] is None and v["detail"] == "over one traveler's budget"
+    assert "Sam" not in raw.replace('"name": "Sam"', "")
+    for t in load_scenarios()[1].group.travelers:
+        assert f"${t.budget_max_usd}" not in raw and f"{t.name}'s budget" not in raw
+
+
+def test_index_is_not_cached(client: TestClient) -> None:
+    assert client.get("/").headers["cache-control"] == "no-cache"
+
+
+# ------------------------------------------------------------------- tracing
+
+
+def test_final_carries_trace_url_and_summary(
+    client: TestClient, fast, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import asynccontextmanager
+
+    from observability.tracing import RunTrace
+
+    seen: dict = {}
+
+    class Span:
+        def update(self, **kw):
+            seen.update(kw)
+
+    @asynccontextmanager
+    async def fake_trace(scenario_id):
+        seen["input"] = scenario_id
+        yield RunTrace(url="https://langfuse.example/trace/abc", _span=Span())
+
+    monkeypatch.setattr(app_module, "negotiation_trace", fake_trace)
+    events, _ = _stream(client, "easy")
+    final = events[-1]["payload"]
+    assert final["trace_url"] == "https://langfuse.example/trace/abc"
+    assert seen["input"] == "easy"
+    out = seen["output"]
+    assert out["destination_id"] == final["itinerary"]["destination_id"]
+    assert out["model_calls"] == len(final["usage"]) and out["deadlock"] is False

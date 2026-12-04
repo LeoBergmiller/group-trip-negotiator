@@ -297,7 +297,10 @@ def test_empty_on_budget_conflict() -> None:
     g = _group(_t("ji", budget_max_usd=300), _t("ana"), _t("ben"))
     fs = feasible_set(g, CAT)
     assert fs.is_empty
-    assert fs.binding_constraint == "Budget: no destination fits Ji's $300 cap"
+    assert fs.binding_constraint == (
+        "Budget: at least one traveler's budget rules out every destination."
+    )
+    assert "Ji" not in fs.binding_constraint and "300" not in fs.binding_constraint
 
 
 def test_budget_floor_is_exact() -> None:
@@ -309,8 +312,27 @@ def test_empty_on_mixed_reasons() -> None:
     g = _group(_t("ji", budget_max_usd=500), _t("ana", dealbreaker_destination_ids=["city"]))
     fs = feasible_set(g, CAT)
     assert fs.binding_constraint == (
-        "No destination works for everyone: Beach Town (budget: Ji); Big City (dealbreaker: Ana)"
+        "No destination works for everyone: Beach Town (budget); Big City (dealbreaker)."
     )
+
+
+def test_empty_on_dealbreakers_names_no_one() -> None:
+    g = _group(_t("ana", dealbreaker_destination_ids=["beach", "city"]), _t("ben"))
+    fs = feasible_set(g, CAT)
+    assert fs.binding_constraint == (
+        "Dealbreakers: every destination is ruled out by someone's dealbreakers."
+    )
+
+
+def test_feasible_set_drops_individually_unaffordable_lodging() -> None:
+    # Beach, 2 nights, 2 people: hut 400 + 150 = 550; resort 400 + 600 = 1000.
+    g = _group(_t("ji", budget_max_usd=600), _t("ana"))
+    fs = feasible_set(g, CAT)
+    assert fs.destinations["beach"].lodging_ids == ["beach-hut"]
+    g = _group(_t("ji", budget_max_usd=1000), _t("ana"))
+    assert feasible_set(g, CAT).destinations["beach"].lodging_ids == [
+        "beach-hut", "beach-resort",
+    ]
 
 
 def test_feasible_set_fast_on_real_catalog() -> None:
@@ -321,3 +343,22 @@ def test_feasible_set_fast_on_real_catalog() -> None:
     start = time.perf_counter()
     feasible_set(g, cat)
     assert time.perf_counter() - start < 1.0
+
+
+def test_dates_conflict_hides_private_ranges() -> None:
+    private = ["budget_max_usd", "available_start", "available_end"]
+    g = _group(
+        _t("sam", available_start=date(2027, 3, 3), available_end=date(2027, 3, 6),
+           private_fields=private),
+        _t("ana", available_start=date(2027, 3, 10), available_end=date(2027, 3, 14)),
+    )
+    assert feasible_set(g, CAT).binding_constraint == (
+        "Dates: Sam and Ana (Mar 10–14) don't overlap"
+    )
+    g = _group(
+        _t("sam", available_start=date(2027, 3, 3), available_end=date(2027, 3, 6),
+           private_fields=private),
+        _t("ana", available_start=date(2027, 3, 5), available_end=date(2027, 3, 14)),
+    )
+    msg = feasible_set(g, CAT).binding_constraint
+    assert msg == "Dates: the time everyone is free is shorter than the 2-night minimum"

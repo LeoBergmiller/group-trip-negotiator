@@ -52,6 +52,7 @@
     .banner { border-radius: 10px; padding: 14px 16px; margin: 16px 0; font-weight: 500; }
     .banner.error { background: #fdecec; border: 1px solid #f3b4b4; color: #8a1f1f; }
     .banner.deadlock { background: #fff6e6; border: 1px solid #f1cf8f; color: #7a4d00; }
+    .banner.infeasible { background: #f3f4f7; border: 1px solid #c9cdd8; color: #333a4d; }
     .banner.fake { background: #eef2fb; border: 1px dashed var(--accent); color: #2a3f73; font-size: 13px; }
     .final { border: 2px solid var(--good); }
     .final > h3 { color: var(--good); }
@@ -60,6 +61,26 @@
     details { margin-top: 40px; color: var(--muted); }
     details ul { font-size: 13px; }
     .hidden { display: none; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tab { background: #fff; color: var(--accent); }
+    .tab.active { background: var(--accent); color: #fff; }
+    textarea { width: 100%; font: inherit; min-height: 64px; padding: 8px; border: 1px solid var(--line);
+               border-radius: 8px; resize: vertical; }
+    input, select { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; }
+    .ct-head { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .ct-head input { flex: 1; max-width: 240px; }
+    .ct-status { font-size: 13px; color: var(--muted); }
+    .ct-status.ok { color: var(--good); }
+    .questions { background: #fff6e6; border: 1px solid #f1cf8f; border-radius: 8px; padding: 8px 12px;
+                 margin-top: 8px; color: #7a4d00; font-size: 14px; }
+    .questions ul { margin: 4px 0; padding-left: 18px; }
+    .confirm { display: grid; grid-template-columns: 170px 1fr auto; gap: 8px 12px; align-items: start;
+               margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+    .confirm .lbl { font-weight: 600; font-size: 14px; padding-top: 4px; }
+    .confirm .priv { font-size: 12px; color: var(--muted); white-space: nowrap; padding-top: 4px; }
+    .checks label { display: inline-block; margin: 2px 12px 2px 0; font-size: 13px; }
+    .nights { margin: 4px 0 12px; }
+    .nights input { width: 64px; }
   </style>
 </head>
 <body>
@@ -69,7 +90,25 @@
     Hard limits (budget, dates, dealbreakers) are checked by code.</p>
 
   <h2>1. Pick a group</h2>
-  <div id="scenarios" class="scenarios"><div class="card">Loading scenarios…</div></div>
+  <div class="tabs">
+    <button class="tab active" id="tab-presets">Preset groups</button>
+    <button class="tab" id="tab-custom">Custom group</button>
+  </div>
+  <div id="presets-panel">
+    <div id="scenarios" class="scenarios"><div class="card">Loading scenarios…</div></div>
+  </div>
+  <div id="custom-panel" class="hidden">
+    <p class="sub">Each traveler describes their trip in their own words: budget, the dates they're free,
+      what they want and what they won't do. Check what was read on each card, then run.
+      Fields marked private are never shown to the other travelers' agents or the mediator.</p>
+    <div class="nights">Trip length: <input type="number" id="nights-min" min="1" max="14" value="2"> to
+      <input type="number" id="nights-max" min="1" max="14" value="4"> nights</div>
+    <div id="custom-travelers"></div>
+    <p>
+      <button class="secondary" id="add-traveler">+ Add traveler</button>
+      <button id="parse">Read descriptions</button>
+    </p>
+  </div>
 
   <div class="controls">
     <button id="run" disabled>Run negotiation</button>
@@ -94,10 +133,12 @@
    round_start: {round}       proposal: {round, options: Itinerary[], rejected?: [{itinerary, violations: str[]}]}
    verdict: TravelerVerdict   critic: CriticReport        clarification: any object
    error: {message} (may be non-fatal: the run continues until "final" or the stream ends)
-   final: NegotiationResult, plus optional binding_constraint (str) and fake (bool). */
+   final: NegotiationResult, plus optional binding_constraint (str), trace_url (str) and fake (bool).
+   Budget/dealbreaker reasons arrive already scrubbed by the server (constraints/public_text.py). */
 
-const state = { scenarios: [], catalog: null, selected: null, es: null, timer: null,
-                started: 0, rounds: {}, proposals: {}, names: {}, sawError: false };
+const state = { scenarios: [], catalog: null, selected: null, running: false, timer: null,
+                started: 0, rounds: {}, proposals: {}, names: {}, sawError: false,
+                mode: "presets", custom: [], nextKey: 1 };
 const $ = (id) => document.getElementById(id);
 
 function el(tag, attrs = {}, ...children) {
@@ -127,6 +168,9 @@ function indexCatalog(cat) {
   cat.destinations.forEach((d) => (lookup.dest[d.id] = d));
   cat.lodgings.forEach((l) => (lookup.lodg[l.id] = l));
   cat.activities.forEach((a) => (lookup.act[a.id] = a));
+  const tags = new Set();
+  for (const x of [...cat.destinations, ...cat.lodgings, ...cat.activities]) (x.tags || []).forEach((t) => tags.add(t));
+  lookup.tags = [...tags].sort();
 }
 
 // ------------------------------------------------------------------ scenario picker
@@ -155,7 +199,7 @@ function select(id) {
   state.selected = id;
   document.querySelectorAll(".scenario").forEach((c) =>
     c.classList.toggle("selected", c.dataset.id === id));
-  $("run").disabled = !!state.es;
+  updateRunButton();
 }
 
 // ------------------------------------------------------------------ itinerary card
@@ -262,7 +306,8 @@ const handlers = {
     if (r.fake) tl.prepend(el("div", { class: "banner fake" },
       "FAKE run (FAKE_NEGOTIATE=1): scripted events, no model calls, token numbers are made up."));
     if (r.binding_constraint) {
-      tl.append(el("div", { class: "banner deadlock" }, "No trip is possible. ", el("br"), r.binding_constraint));
+      // Infeasible group: the hard limits rule everything out. Not a deadlock.
+      tl.append(el("div", { class: "banner infeasible" }, "No trip is possible. ", el("br"), r.binding_constraint));
     } else if (!r.itinerary) {
       tl.append(el("div", { class: "banner deadlock" },
         `Deadlock after ${r.rounds} round${r.rounds === 1 ? "" : "s"}: no option satisfied everyone's hard limits.`));
@@ -316,6 +361,12 @@ function matchOption(it) {
 }
 
 // ------------------------------------------------------------------ run lifecycle
+// Only http(s) links from the server, never javascript: or similar.
+function safeUrl(u) {
+  try { const x = new URL(u); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; }
+  catch { return null; }
+}
+
 function setStatus(text) {
   const secs = state.started ? ((performance.now() - state.started) / 1000).toFixed(1) : "0.0";
   $("status").textContent = `${secs}s · ${text}`;
@@ -323,7 +374,7 @@ function setStatus(text) {
 }
 
 function finish(result) {
-  if (state.es) { state.es.close(); state.es = null; }
+  state.running = false;
   clearInterval(state.timer);
   const secs = ((performance.now() - state.started) / 1000).toFixed(1);
   const usage = result?.usage || [];
@@ -335,38 +386,278 @@ function finish(result) {
     result ? el("div", {}, el("b", {}, result.rounds), "rounds") : null,
     el("div", {}, el("b", {}, usage.length), "model calls"),
     el("div", {}, el("b", {}, (tin + tout).toLocaleString()), `tokens (${tin.toLocaleString()} in / ${tout.toLocaleString()} out)`),
+    safeUrl(result?.trace_url) ? el("div", {}, el("b", {}, el("a", { href: safeUrl(result.trace_url), target: "_blank", rel: "noopener" }, "View trace")), "Langfuse") : null,
   ));
   sum.classList.remove("hidden");
   $("status").textContent = `Done in ${secs}s.`;
-  $("run").disabled = !state.selected;
+  updateRunButton();
+}
+
+function updateRunButton() {
+  const ready = state.mode === "presets" ? !!state.selected : customReady();
+  $("run").disabled = state.running || !ready;
 }
 
 function run() {
-  if (!state.selected || state.es) return;
+  if (state.running) return;
+  if (state.mode === "presets") {
+    if (!state.selected) return;
+    const scenario = state.scenarios.find((s) => s.id === state.selected);
+    const names = Object.fromEntries(scenario.travelers.map((t) => [t.id, t.name]));
+    startRun(names, `/api/negotiate?scenario_id=${encodeURIComponent(state.selected)}`, { method: "GET" });
+  } else {
+    const group = buildGroup();
+    if (!group) return;
+    const names = Object.fromEntries(group.travelers.map((t) => [t.id, t.name]));
+    // Custom groups go in the POST body, never the URL: private fields must not reach request logs.
+    startRun(names, "/api/negotiate", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(group),
+    });
+  }
+}
+
+function startRun(names, url, init) {
   $("timeline").replaceChildren();
   $("summary").classList.add("hidden");
   state.rounds = {}; state.proposals = {}; state.sawError = false;
-  const scenario = state.scenarios.find((s) => s.id === state.selected);
-  state.names = Object.fromEntries(scenario.travelers.map((t) => [t.id, t.name]));
+  state.names = names;
   state.started = performance.now();
-  $("run").disabled = true;
+  state.running = true;
+  updateRunButton();
   setStatus("Checking hard constraints…");
   state.timer = setInterval(() => setStatus($("status").dataset.text || ""), 200);
-
-  const es = new EventSource(`/api/negotiate?scenario_id=${encodeURIComponent(state.selected)}`);
-  state.es = es;
-  es.onmessage = (e) => {
-    let ev;
-    try { ev = JSON.parse(e.data); } catch { return; }
-    (handlers[ev.type] || (() => {}))(ev);
-  };
-  // Close on any drop so the browser does not auto-reconnect and start a second run.
-  // The server closing the stream also lands here.
-  es.onerror = () => {
-    if (!state.es) return;
-    if (!state.sawError) handlers.error({ payload: { message: "Lost connection to the server." } });
+  readStream(url, init).catch((err) => {
+    if (!state.running) return;
+    handlers.error({ payload: { message: `Lost connection to the server (${err.message || err}).` } });
     finish(null);
+  });
+}
+
+// SSE over fetch + ReadableStream (works for GET and POST; no auto-reconnect).
+async function readStream(url, init) {
+  const r = await fetch(url, init);
+  if (!r.ok) {
+    let detail = `${r.status} ${r.statusText}`;
+    try { detail = describeError((await r.json()).detail) || detail; } catch {}
+    handlers.error({ payload: { message: `The server refused this group: ${detail}` } });
+    finish(null);
+    return;
+  }
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let cut;
+    while ((cut = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, cut); buf = buf.slice(cut + 2);
+      for (const line of chunk.split("\n")) {
+        if (!line.startsWith("data: ")) continue;  // ": keepalive" comments
+        let ev;
+        try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+        (handlers[ev.type] || (() => {}))(ev);
+      }
+    }
+  }
+  if (state.running) {  // stream ended without a "final"
+    if (!state.sawError) handlers.error({ payload: { message: "The server closed the stream before a result." } });
+    finish(null);
+  }
+}
+
+function describeError(detail) {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map((d) => d.msg).join("; ");
+  return null;
+}
+
+// ------------------------------------------------------------------ custom group
+const PRIVATE_DEFAULT = ["budget_max_usd", "dealbreaker_tags", "dealbreaker_destination_ids"];
+const EXAMPLES = [
+  ["Maya", "I can spend $1,200 max. Free April 14 to April 20. I want a beach and some relaxing, and I can't stand clubs."],
+  ["Theo", "No more than 900 bucks. I'm free the week of April 13. Museums and history please, no hostels."],
+  ["Priya", "Up to $1,000. Free April 15 through April 21. I want at least one good hike and nature, not a shopping trip."],
+];
+
+function newTraveler(name = "", text = "") {
+  return { key: state.nextKey++, name, text, status: "draft", parsed: null, questions: [],
+           parsedText: null, priv: new Set(PRIVATE_DEFAULT) };
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  $("tab-presets").classList.toggle("active", mode === "presets");
+  $("tab-custom").classList.toggle("active", mode === "custom");
+  $("presets-panel").classList.toggle("hidden", mode !== "presets");
+  $("custom-panel").classList.toggle("hidden", mode !== "custom");
+  if (mode === "custom" && !state.custom.length) {
+    state.custom = EXAMPLES.map(([n, t]) => newTraveler(n, t));
+    renderCustom();
+  }
+  updateRunButton();
+}
+
+function customReady() {
+  const ts = state.custom;
+  return ts.length >= 2 && ts.length <= 5 && ts.every((t) => t.status === "parsed" && t.text === t.parsedText);
+}
+
+function renderCustom() {
+  const box = $("custom-travelers");
+  box.replaceChildren(...state.custom.map(travelerCard));
+  $("add-traveler").disabled = state.custom.length >= 5;
+  updateRunButton();
+}
+
+function travelerCard(t) {
+  const name = el("input", { type: "text", placeholder: "Name", value: t.name, maxlength: "40" });
+  name.addEventListener("input", () => {
+    t.name = name.value;
+    if (t.parsed) t.parsed.name = name.value.trim();
+  });
+  const text = el("textarea", { placeholder: "e.g. $800 max, free the first week of March, love food and live music, no hiking." });
+  text.value = t.text;
+  text.addEventListener("input", () => { t.text = text.value; renderStatus(); updateRunButton(); });
+  const remove = el("button", { class: "secondary" }, "Remove");
+  remove.disabled = state.custom.length <= 2;
+  remove.addEventListener("click", () => { state.custom = state.custom.filter((x) => x !== t); renderCustom(); });
+  const status = el("span", { class: "ct-status" });
+  function renderStatus() {
+    const stale = t.status === "parsed" && t.text !== t.parsedText;
+    status.className = `ct-status ${t.status === "parsed" && !stale ? "ok" : ""}`;
+    status.textContent = {
+      draft: "Not read yet", parsing: "Reading…", questions: "Needs more info",
+      error: "Could not read", parsed: stale ? "Changed since read: press Read descriptions again" : "✓ Read: check below",
+    }[t.status];
+  }
+  renderStatus();
+  const card = el("div", { class: "card", "data-key": t.key },
+    el("div", { class: "ct-head" }, name, status, remove), text);
+  if (t.status === "questions" || t.status === "error") {
+    card.append(el("div", { class: "questions" },
+      t.status === "error" ? "Something went wrong reading this. " : "Please add this to the description, then press Read descriptions again:",
+      el("ul", {}, t.questions.map((q) => el("li", {}, q)))));
+  }
+  if (t.status === "parsed" && t.parsed) card.append(confirmCard(t));
+  return card;
+}
+
+// One row per parsed field: label, editor, and a "private" checkbox.
+function confirmCard(t) {
+  const p = t.parsed;
+  const grid = el("div", { class: "confirm" });
+  const row = (field, label, editor) => {
+    const box = el("input", { type: "checkbox" });
+    box.checked = t.priv.has(field);
+    box.addEventListener("change", () => { box.checked ? t.priv.add(field) : t.priv.delete(field); });
+    grid.append(el("div", { class: "lbl" }, label), editor, el("label", { class: "priv" }, box, " private"));
   };
+  const input = (type, field, attrs = {}) => {
+    const x = el("input", { type, ...attrs });
+    x.value = p[field] ?? "";
+    x.addEventListener("input", () => { p[field] = type === "number" ? Number(x.value) : x.value; });
+    return x;
+  };
+  const checks = (field, options) => el("div", { class: "checks" }, options.map(([value, label]) => {
+    const box = el("input", { type: "checkbox" });
+    box.checked = (p[field] || []).includes(value);
+    box.addEventListener("change", () => {
+      const cur = new Set(p[field] || []);
+      box.checked ? cur.add(value) : cur.delete(value);
+      p[field] = [...cur];
+    });
+    return el("label", {}, box, ` ${label}`);
+  }));
+  const tagOpts = lookup.tags.map((x) => [x, x.replace("_", " ")]);
+  row("budget_max_usd", "Budget (USD, max)", input("number", "budget_max_usd", { min: "1", step: "1" }));
+  row("available_start", "Free from", input("date", "available_start"));
+  row("available_end", "Free until", input("date", "available_end"));
+  row("must_do_tags", "Wants", checks("must_do_tags", tagOpts));
+  const notes = el("input", { type: "text", placeholder: "comma-separated" });
+  notes.value = (p.must_do_notes || []).join(", ");
+  notes.addEventListener("input", () => {
+    p.must_do_notes = notes.value.split(",").map((x) => x.trim()).filter(Boolean);
+  });
+  row("must_do_notes", "Specific wishes", notes);
+  row("dealbreaker_tags", "Won't do", checks("dealbreaker_tags", tagOpts));
+  row("dealbreaker_destination_ids", "Won't go to",
+      checks("dealbreaker_destination_ids", Object.values(lookup.dest).map((d) => [d.id, d.name])));
+  const tier = el("select", {}, ["", "budget", "mid", "upscale"].map((v) =>
+    el("option", { value: v }, v ? `${v} or better` : "no minimum")));
+  tier.value = p.min_lodging_tier || "";
+  tier.addEventListener("change", () => { p.min_lodging_tier = tier.value || null; });
+  row("min_lodging_tier", "Lodging", tier);
+  const soft = el("textarea", {});
+  soft.value = p.soft_preferences || "";
+  soft.addEventListener("input", () => { p.soft_preferences = soft.value; });
+  row("soft_preferences", "Other preferences", soft);
+  return grid;
+}
+
+async function parseAll() {
+  const todo = state.custom.filter((t) => t.status !== "parsed" || t.text !== t.parsedText);
+  for (const t of todo) {
+    if (!t.name.trim() || !t.text.trim()) {
+      t.status = "error"; t.questions = ["Please enter a name and a description."];
+      continue;
+    }
+    t.status = "parsing";
+  }
+  renderCustom();
+  $("parse").disabled = true;
+  await Promise.all(todo.filter((t) => t.status === "parsing").map(async (t) => {
+    const sent = t.text;
+    try {
+      const r = await fetch("/api/intake", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: t.name.trim(), text: sent }),
+      });
+      if (!r.ok) throw new Error(describeError((await r.json()).detail) || r.statusText);
+      const res = await r.json();
+      if (res.parsed) {
+        t.status = "parsed"; t.parsed = res.parsed; t.questions = []; t.parsedText = sent;
+      } else {
+        t.status = "questions"; t.questions = res.questions; t.parsed = null;
+      }
+    } catch (err) {
+      t.status = "error"; t.questions = [String(err.message || err)];
+    }
+  }));
+  $("parse").disabled = false;
+  renderCustom();
+}
+
+const slug = (s) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "traveler";
+
+function buildGroup() {
+  const nightsMin = Number($("nights-min").value), nightsMax = Number($("nights-max").value);
+  const problems = [];
+  if (!(nightsMin >= 1 && nightsMax >= nightsMin)) problems.push("Trip length: the minimum must be at least 1 and no more than the maximum.");
+  const used = new Set();
+  const travelers = state.custom.map((t) => {
+    const p = t.parsed;
+    let id = slug(p.name || t.name), n = 2;
+    while (used.has(id)) id = `${slug(p.name || t.name)}-${n++}`;
+    used.add(id);
+    if (!(p.budget_max_usd > 0)) problems.push(`${p.name}: budget must be more than $0.`);
+    if (!p.available_start || !p.available_end || p.available_start > p.available_end)
+      problems.push(`${p.name}: "Free from" must be on or before "Free until".`);
+    return {
+      id, name: (p.name || t.name).trim(), budget_max_usd: Math.round(p.budget_max_usd),
+      available_start: p.available_start, available_end: p.available_end,
+      must_do_tags: p.must_do_tags || [], must_do_notes: p.must_do_notes || [],
+      dealbreaker_tags: p.dealbreaker_tags || [], dealbreaker_destination_ids: p.dealbreaker_destination_ids || [],
+      min_lodging_tier: p.min_lodging_tier || null, soft_preferences: p.soft_preferences || "",
+      private_fields: [...t.priv],
+    };
+  });
+  if (problems.length) {
+    $("timeline").replaceChildren(el("div", { class: "banner error" }, "Please fix: ",
+      el("ul", {}, problems.map((x) => el("li", {}, x)))));
+    return null;
+  }
+  return { travelers, nights_min: nightsMin, nights_max: nightsMax };
 }
 
 // ------------------------------------------------------------------ boot
@@ -384,6 +675,12 @@ async function boot() {
   }
 }
 $("run").addEventListener("click", run);
+$("tab-presets").addEventListener("click", () => setMode("presets"));
+$("tab-custom").addEventListener("click", () => setMode("custom"));
+$("parse").addEventListener("click", parseAll);
+$("add-traveler").addEventListener("click", () => {
+  if (state.custom.length < 5) { state.custom.push(newTraveler()); renderCustom(); }
+});
 boot();
 
 // ------------------------------------------------------------------ diagnostics

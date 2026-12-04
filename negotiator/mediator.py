@@ -4,48 +4,40 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from datetime import date, timedelta
+from datetime import timedelta
 
 from agents import Agent, RunContextWrapper
 
-from core.schemas import GroupRequest, Itinerary, Proposal, Violation
+from core.schemas import Itinerary, Proposal, Violation
 from core.state import NegotiationContext, visible_profile
+from negotiator.privacy import generic_reason
 from negotiator.render import itinerary_lines
-from negotiator.vertex import MEDIATOR_MODEL, vertex_model, vertex_model_settings
+from negotiator.tools import make_check_options_tool
+from negotiator.vertex import mediator_model_name, vertex_model, vertex_model_settings
 
 Rejected = Sequence[tuple[Itinerary, Sequence[Violation]]]
+Pair = tuple[str, str]  # (destination_id, lodging_id)
 
 RULES = """Rules:
 - Use ONLY destination, lodging and activity ids from the feasible set above, and only
   the activities and lodgings listed under the chosen destination.
-- start_date and nights must be one of that destination's windows.
+- start_date must be on or after the destination's earliest start, nights must be
+  one of its allowed nights, and start_date + nights must not pass its latest end.
 - day_index runs from 0 to nights. Each day has exactly 1 full_day activity, or up to
   2 half_day activities. Never repeat an activity across days. Empty days are allowed.
 - Propose 2 or 3 options that differ meaningfully (destination, lodging tier or the
   kind of activities), not small variations of one plan.
 - Aim to raise the LOWEST traveler's score, not the average. Use the last round's
   objections and concessions to fix what the least happy traveler disliked.
-- Give each option a short rationale saying who it is for and what it trades off."""
+- Never propose a destination + lodging pair from the "do not propose again" list.
+- Give each option a short rationale saying what it offers and what it trades off.
+  Never name whose budget or dealbreaker drove a choice in the rationale (not "keeps
+  costs minimal for Sam"; say "keeps costs low"). You may still use that knowledge
+  to build the options."""
 
-
-def _date_ranges(dates: list[date]) -> str:
-    """'2027-03-01..2027-03-04, 2027-03-07' for a sorted list of dates."""
-    out: list[str] = []
-    run: list[date] = []
-    for d in sorted(set(dates)):
-        if run and d - run[-1] != timedelta(days=1):
-            out.append(_fmt_run(run))
-            run = []
-        run.append(d)
-    if run:
-        out.append(_fmt_run(run))
-    return ", ".join(out)
-
-
-def _fmt_run(run: list[date]) -> str:
-    if len(run) == 1:
-        return run[0].isoformat()
-    return f"{run[0].isoformat()}..{run[-1].isoformat()}"
+TOOL_RULE = """Before answering, call check_options once with all your draft options. Replace
+any option that fails with one that avoids the stated reasons (you may call it once
+more to confirm the replacements). Then give your answer."""
 
 
 def _feasible_lines(ctx: NegotiationContext) -> list[str]:
@@ -57,12 +49,13 @@ def _feasible_lines(ctx: NegotiationContext) -> list[str]:
             f"## {dest_id}: {d.name} ({d.region}), round-trip transport "
             f"${d.transport_rt_usd}/person, tags: {', '.join(d.tags)}"
         )
-        by_nights: dict[int, list[date]] = {}
-        for w in fd.windows:
-            by_nights.setdefault(w.nights, []).append(w.start_date)
-        for nights in sorted(by_nights):
+        if fd.windows:
+            earliest = min(w.start_date for w in fd.windows)
+            latest_end = max(w.start_date + timedelta(days=w.nights) for w in fd.windows)
+            nights = sorted({w.nights for w in fd.windows})
             lines.append(
-                f"windows: {nights} nights, start {_date_ranges(by_nights[nights])}"
+                f"dates: earliest start {earliest.isoformat()}, latest end "
+                f"{latest_end.isoformat()}, allowed nights {', '.join(map(str, nights))}"
             )
         lines.append("lodging id | name | tier | $/night | sleeps | tags")
         for lid in fd.lodging_ids:
@@ -87,24 +80,6 @@ def _traveler_lines(ctx: NegotiationContext) -> list[str]:
         json.dumps(visible_profile(ctx, t.id, viewer_id="mediator"))
         for t in ctx.group.travelers
     ]
-
-
-def public_violation_text(group: GroupRequest, v: Violation) -> str:
-    """Violation text safe for the mediator and the UI.
-
-    Budget, date and dealbreaker details can carry a traveler's private values, so
-    only the kind and who it affects are shown.
-    """
-    who = group.traveler(v.traveler_id).name if v.traveler_id else "the group"
-    match v.kind:
-        case "budget":
-            return f"over budget for {who}"
-        case "dates":
-            return f"dates do not work for {who}"
-        case "dealbreaker":
-            return f"includes a hard no for {who}"
-        case _:
-            return f"{v.kind}: {v.detail}"
 
 
 def _last_round_lines(ctx: NegotiationContext, rejected: Rejected) -> list[str]:
@@ -141,11 +116,30 @@ def _last_round_lines(ctx: NegotiationContext, rejected: Rejected) -> list[str]:
                 else "an unknown destination"
             )
             lines.append(f"- {where}, start {it.start_date}, {it.nights} nights:")
-            lines += [f"    {public_violation_text(ctx.group, v)}" for v in violations]
+            lines += [
+                f"    {generic_reason(ctx.group, v, name_people=True)}"
+                for v in violations
+            ]
     return lines
 
 
-def mediator_instructions(ctx: NegotiationContext, rejected: Rejected = ()) -> str:
+def _do_not_propose_lines(ctx: NegotiationContext, pairs: Sequence[Pair]) -> list[str]:
+    if not pairs:
+        return ["(none yet)"]
+    cat = ctx.catalog
+    out = []
+    for dest_id, lodging_id in dict.fromkeys(pairs):
+        lodging = cat.lodging(lodging_id).name if cat.has_lodging(lodging_id) else "?"
+        out.append(f"- {dest_id} + {lodging_id} ({lodging})")
+    return out
+
+
+def mediator_instructions(
+    ctx: NegotiationContext,
+    rejected: Rejected = (),
+    do_not_propose: Sequence[Pair] = (),
+    with_tool: bool = False,
+) -> str:
     """The mediator's full prompt: feasible set, public profiles, last round, rules."""
     return "\n".join(
         [
@@ -163,23 +157,38 @@ def mediator_instructions(ctx: NegotiationContext, rejected: Rejected = ()) -> s
             "# Last round",
             *_last_round_lines(ctx, rejected),
             "",
+            "# Do not propose again (rejected by the checker in earlier rounds)",
+            *_do_not_propose_lines(ctx, do_not_propose),
+            "",
             RULES,
+            *([TOOL_RULE] if with_tool else []),
         ]
     )
 
 
-def make_mediator_agent(rejected: Rejected = ()) -> Agent[NegotiationContext]:
-    """`rejected`: last round's options the checker dropped, with their violations."""
+def make_mediator_agent(
+    rejected: Rejected = (),
+    *,
+    do_not_propose: Sequence[Pair] = (),
+    effort: str | None = None,
+    with_tool: bool = True,
+) -> Agent[NegotiationContext]:
+    """`rejected`: last round's options the checker dropped, with their violations.
+    `do_not_propose`: every destination + lodging pair rejected so far.
+    `effort`: low/medium/high reasoning (None = provider default).
+    `with_tool`: give the mediator check_options (cap the run with max_turns).
+    """
 
     def instructions(
         wrapper: RunContextWrapper[NegotiationContext], _agent: Agent
     ) -> str:
-        return mediator_instructions(wrapper.context, rejected)
+        return mediator_instructions(wrapper.context, rejected, do_not_propose, with_tool)
 
     return Agent[NegotiationContext](
-        name="mediator",
+        name=f"mediator[{effort or 'default'}]",
         instructions=instructions,
-        model=vertex_model(MEDIATOR_MODEL),
-        model_settings=vertex_model_settings(),
+        model=vertex_model(mediator_model_name()),
+        model_settings=vertex_model_settings(effort),
+        tools=[make_check_options_tool()] if with_tool else [],
         output_type=Proposal,
     )

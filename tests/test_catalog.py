@@ -28,3 +28,10 @@ def test_every_tag_used() -> None:
 def test_mix_of_durations() -> None:
     durations = {a.duration for a in load_catalog().activities}
     assert durations == {"half_day", "full_day"}
+
+
+def test_no_lodging_has_nightlife_tag() -> None:
+    # A nightlife dealbreaker should rule out bars, not every budget room.
+    cat = load_catalog()
+    assert not [x.id for x in cat.lodgings if "nightlife" in x.tags]
+    assert any("nightlife" in a.tags for a in cat.activities)

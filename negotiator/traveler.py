@@ -8,7 +8,7 @@ from constraints import checker
 from core.schemas import TravelerVerdict
 from core.state import NegotiationContext, visible_profile
 from negotiator.render import itinerary_lines
-from negotiator.vertex import TRAVELER_MODEL, vertex_model, vertex_model_settings
+from negotiator.vertex import traveler_model_name, vertex_model, vertex_model_settings
 
 PERSONA_STYLE = {
     "assertive": (
@@ -79,7 +79,7 @@ def make_traveler_agent(traveler_id: str) -> Agent[NegotiationContext]:
     return Agent[NegotiationContext](
         name=f"traveler:{traveler_id}",
         instructions=instructions,
-        model=vertex_model(TRAVELER_MODEL),
+        model=vertex_model(traveler_model_name()),
         model_settings=vertex_model_settings(),
         output_type=TravelerVerdict,
     )
