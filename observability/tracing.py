@@ -94,3 +94,17 @@ def flush() -> None:
     """Send buffered spans now (scripts call this before exiting)."""
     if _client is not None:
         _client.flush()
+
+
+async def flush_before_response_ends() -> None:
+    """Send this request's spans while the request is still open.
+
+    Cloud Run only gives a container CPU during a request, so spans left in the
+    background exporter can be lost when the instance is shut down. Never raises.
+    """
+    if _client is None:
+        return
+    try:
+        await asyncio.to_thread(_client.flush)
+    except Exception:
+        logger.warning("Langfuse flush failed", exc_info=True)

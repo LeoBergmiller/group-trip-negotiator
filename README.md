@@ -11,20 +11,21 @@ Every venue, price and date comes from a curated catalog.
 
 ## Grader tasks
 
-Times below were measured with real model calls (Vertex AI Gemini 3.5 Flash and Flash-Lite).
+Times below were measured on the live site (real model calls to Vertex AI Gemini 3.5 Flash
+and Flash-Lite). Model latency varies, so expect some spread.
 
 ### 1. Impossible: stopped by code, no model calls
 1. On the **Preset groups** tab, click **Impossible: no shared dates**.
 2. Click **Run negotiation**.
 
-**You should see:** in under 1 s, a gray banner: "No trip is possible. Dates: Ava (Mar 1–5)
+**You should see:** in under 1 s (0.9 s measured), a gray banner: "No trip is possible. Dates: Ava (Mar 1–5)
 and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 model calls**.
 
 ### 2. Conflict: a real negotiation
 1. On the **Preset groups** tab, click **Conflict: four different trips**.
 2. Click **Run negotiation**.
 
-**You should see** (about 40–45 s):
+**You should see** (73 s measured: 2 rounds, 10 model calls, about 23k tokens):
 - **Rounds streaming in live.** Each round shows:
   - the mediator's options as cards, with each traveler's score out of 10 as colored chips;
   - each traveler's objections and concessions;
@@ -36,6 +37,8 @@ and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 mo
   - This group usually stops with **"No full agreement. Showing the best checked option."**
     when another round doesn't improve the least happy traveler's score.
 - **A View trace link** in the summary row. It opens the Langfuse trace without logging in.
+  If it says the trace isn't found, wait a few seconds and reload: traces arrive shortly after
+  the run ends.
 
 ### 3. Custom group: free-text travelers with a confirm step
 1. Click the **Custom group** tab. Put these three travelers in the boxes, one each (the tab
@@ -69,8 +72,9 @@ and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 mo
    stays disabled.
 3. Click **Run negotiation**.
 
-   **You should see:** the same live timeline as task 2, ending in a final itinerary, in
-   about 30–45 s. In our runs the group agreed in 1–2 rounds (San Juan or Asheville).
+   **You should see:** the same live timeline as task 2, ending in a final itinerary (74 s
+   measured: 2 rounds, 8 model calls, about 21k tokens). In our runs the group agreed in 1–2
+   rounds (San Juan or Asheville).
    Custom-group traces are private: their **View trace** link needs a Langfuse login.
 
 ## Concepts and where they are used

@@ -34,7 +34,7 @@ from core.state import NegotiationContext, visible_profile
 from devtools.fake_negotiate import fake_negotiate
 from negotiator import negotiation
 from negotiator.intake import MAX_TEXT_CHARS, parse_traveler
-from observability.tracing import negotiation_trace
+from observability.tracing import flush_before_response_ends, negotiation_trace
 from presets.scenarios import load_scenarios
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -257,6 +257,8 @@ async def _run(
                 trace.set_output({"error": f"{type(e).__name__}: {e}"})
                 await queue.put(_event("error", 0, {"message": f"{type(e).__name__}: {e}"}))
     finally:
+        # Before the stream closes: Cloud Run may drop spans sent after the response.
+        await flush_before_response_ends()
         await queue.put(_DONE)
 
 
@@ -331,6 +333,8 @@ async def intake(req: IntakeRequest) -> IntakeResult:
     except Exception as e:  # model/API failure: the text itself is never logged
         logger.exception("intake call failed")
         raise HTTPException(status_code=502, detail="The intake model call failed.") from e
+    finally:
+        await flush_before_response_ends()
 
 
 # ------------------------------------------------------------------ model ping

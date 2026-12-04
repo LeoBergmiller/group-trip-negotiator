@@ -88,3 +88,23 @@ def test_trace_is_public_only_when_asked(monkeypatch: pytest.MonkeyPatch, public
 
     asyncio.run(go())
     assert fake.span.public is public
+
+
+def test_flush_before_response_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+
+    class Client:
+        def flush(self) -> None:
+            calls.append("flush")
+
+    asyncio.run(tracing.flush_before_response_ends())  # Langfuse off: no-op
+    monkeypatch.setattr(tracing, "_client", Client())
+    asyncio.run(tracing.flush_before_response_ends())
+    assert calls == ["flush"]
+
+    class Broken:
+        def flush(self) -> None:
+            raise RuntimeError("network down")
+
+    monkeypatch.setattr(tracing, "_client", Broken())
+    asyncio.run(tracing.flush_before_response_ends())  # never raises
