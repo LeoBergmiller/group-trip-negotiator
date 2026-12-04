@@ -40,6 +40,9 @@ MEDIATOR_MAX_TURNS = 4
 _PAIR_KINDS = {"budget", "dealbreaker", "catalog"}
 
 MediatorEffort = Literal["dynamic", "low", "medium", "high"]
+# Why the loop stopped; goes in the final event payload as "stop_reason".
+# "error" (the mediator failed twice) is not in the original list; see negotiate().
+StopReason = Literal["agreed", "no_improvement", "max_rounds", "time", "infeasible", "error"]
 Rejected = list[tuple[Itinerary, list[Violation]]]
 
 
@@ -95,6 +98,15 @@ async def _propose(
             )
         except TimeoutError:
             logger.warning("mediator timed out after %ds", MEDIATOR_TIMEOUT_S)
+            # Record the call so call counts are honest; its tokens are never reported.
+            ctx.usage.append(
+                Usage(
+                    agent="mediator[timeout]",
+                    input_tokens=0,
+                    output_tokens=0,
+                    latency_ms=round((time.perf_counter() - start) * 1000),
+                )
+            )
             await _emit(
                 ctx,
                 "error",
@@ -202,9 +214,13 @@ async def negotiate(
     first; if it is empty, returns itinerary=None, deadlock=False and puts
     binding_constraint in the final event (infeasible is not a deadlock). Emits a
     NegotiationEvent for every step. A new round starts only if elapsed time plus
-    the previous round's duration fits in `time_budget_s`; when the budget or
-    `max_rounds` runs out, or the mediator times out, it returns the best checked
-    option so far with deadlock=True. Must never put another traveler's private
+    the previous round's duration fits in `time_budget_s`. From round 2 on, if the
+    round's best min score is not higher than the previous round's, it stops early.
+    Whenever it stops without agreement (time, max_rounds, no improvement, mediator
+    timeout or failure) it returns the best checked option so far with
+    deadlock=True. The final event carries "stop_reason": agreed | no_improvement |
+    max_rounds | time (budget or mediator timeout) | infeasible | error (mediator
+    failed twice). Must never put another traveler's private
     fields in any prompt or event: build every profile view with
     core.state.visible_profile. Every model call's tokens and latency go into
     `usage`.
@@ -217,7 +233,7 @@ async def negotiate(
     is empty.
 
     mediator_effort / mediator_tool exist for measurement (compare_mediator.py):
-    "dynamic" picks low/medium/high per round with reasoning.choose_effort. The
+    "dynamic" picks low or medium per round with reasoning.choose_effort. The
     check_options tool is off by default: with it, medium-effort mediator calls
     went past the 60 s timeout in every measured "conflict" run.
     """
@@ -256,14 +272,18 @@ async def negotiate(
             ctx,
             "final",
             final.model_dump(mode="json")
-            | {"binding_constraint": ctx.feasible.binding_constraint},
+            | {
+                "binding_constraint": ctx.feasible.binding_constraint,
+                "stop_reason": "infeasible",
+            },
         )
         return final
 
     best: _Best | None = None
     rejected: Rejected = []
     do_not_propose: list[Pair] = []
-    agreed = False
+    stop_reason: StopReason = "max_rounds"
+    prev_round_best: int | None = None  # best min score of the previous round
     prev_round_s = 0.0
     for r in range(1, max_rounds + 1):
         elapsed = time.perf_counter() - start
@@ -272,11 +292,12 @@ async def negotiate(
                 "not starting round %d: %.0fs elapsed + %.0fs last round >= %.0fs budget",
                 r, elapsed, prev_round_s, time_budget_s,
             )
+            stop_reason = "time"
             break
         round_start = time.perf_counter()
         ctx.round = r
         effort = (
-            choose_effort(ctx, max_rounds)
+            choose_effort(ctx)
             if mediator_effort == "dynamic"
             else mediator_effort
         )
@@ -285,8 +306,10 @@ async def negotiate(
         try:
             proposal = await _propose(ctx, rejected, do_not_propose, effort, mediator_tool)
         except _MediatorTimeout:
+            stop_reason = "time"
             break
         if proposal is None:
+            stop_reason = "error"
             break
 
         valid: list[Itinerary] = []
@@ -333,22 +356,36 @@ async def negotiate(
         ctx.verdicts.append(verdicts)
         prev_round_s = time.perf_counter() - round_start
 
-        if not verdicts:
-            continue
-        pick = _pick(valid, verdicts, r)
-        if best is None or pick.key > best.key:
+        pick = _pick(valid, verdicts, r) if verdicts else None
+        if pick is not None and (best is None or pick.key > best.key):
             best = pick
-        if pick.min_score >= ACCEPT_MIN_SCORE:
-            agreed = True
+        if pick is not None and pick.min_score >= ACCEPT_MIN_SCORE:
+            stop_reason = "agreed"
             break
+        # Early stop: this round's best min did not beat the previous round's (a
+        # round with nothing scored counts as no improvement).
+        round_best = pick.min_score if pick is not None else None
+        if r >= 2 and r < max_rounds and not _improved(round_best, prev_round_best):
+            stop_reason = "no_improvement"
+            break
+        prev_round_best = round_best
 
-    final = result(best, deadlock=not agreed)
+    final = result(best, deadlock=stop_reason != "agreed")
     logger.info(
-        "negotiation done: rounds=%d deadlock=%s min_score=%s picked_round=%s",
+        "negotiation done: rounds=%d stop=%s deadlock=%s min_score=%s picked_round=%s",
         ctx.round,
+        stop_reason,
         final.deadlock,
         best.min_score if best else None,
         best.round if best else None,
     )
-    await _emit(ctx, "final", final.model_dump(mode="json"))
+    await _emit(
+        ctx, "final", final.model_dump(mode="json") | {"stop_reason": stop_reason}
+    )
     return final
+
+
+def _improved(current: int | None, previous: int | None) -> bool:
+    if current is None:
+        return False
+    return previous is None or current > previous

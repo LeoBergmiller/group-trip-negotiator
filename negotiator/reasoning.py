@@ -7,7 +7,7 @@ from typing import Literal
 from core.schemas import TravelerVerdict
 from core.state import NegotiationContext
 
-Effort = Literal["low", "medium", "high"]
+Effort = Literal["low", "medium"]
 STRUGGLING_BELOW = 4
 
 
@@ -22,20 +22,16 @@ def round_best_min(verdicts: list[TravelerVerdict]) -> int | None:
     return max(mins.values()) if mins else None
 
 
-def choose_effort(ctx: NegotiationContext, max_rounds: int = 3) -> Effort:
-    """Effort for the mediator call of round ctx.round.
+def choose_effort(ctx: NegotiationContext) -> Effort:
+    """Effort for the mediator call of round ctx.round. Never "high": in the
+    measured "conflict" runs it cost the most tokens with no quality gain.
 
-    low in round 1; high only in the final round if no option so far has reached a
-    min score of 4; medium if the previous round's best min was < 4 or every option
-    was rejected (no verdicts); otherwise low.
+    low in round 1; medium if the previous round's best min was < 4 or every option
+    was rejected (nothing scored); otherwise low.
     """
     if ctx.round <= 1 or not ctx.verdicts:
         return "low"
-    best_each_round = [round_best_min(vs) for vs in ctx.verdicts]
-    best_so_far = max((b for b in best_each_round if b is not None), default=None)
-    if ctx.round >= max_rounds and (best_so_far is None or best_so_far < STRUGGLING_BELOW):
-        return "high"
-    last = best_each_round[-1]
+    last = round_best_min(ctx.verdicts[-1])
     if last is None or last < STRUGGLING_BELOW:
         return "medium"
     return "low"

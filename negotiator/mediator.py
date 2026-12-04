@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from datetime import timedelta
-
 from agents import Agent, RunContextWrapper
 
 from core.schemas import Itinerary, Proposal, Violation
 from core.state import NegotiationContext, visible_profile
 from negotiator.privacy import generic_reason
-from negotiator.render import itinerary_lines
+from negotiator.render import feasible_set_lines, itinerary_lines
 from negotiator.tools import make_check_options_tool
 from negotiator.vertex import mediator_model_name, vertex_model, vertex_model_settings
 
@@ -38,41 +36,6 @@ RULES = """Rules:
 TOOL_RULE = """Before answering, call check_options once with all your draft options. Replace
 any option that fails with one that avoids the stated reasons (you may call it once
 more to confirm the replacements). Then give your answer."""
-
-
-def _feasible_lines(ctx: NegotiationContext) -> list[str]:
-    cat = ctx.catalog
-    lines: list[str] = []
-    for dest_id, fd in ctx.feasible.destinations.items():
-        d = cat.destination(dest_id)
-        lines.append(
-            f"## {dest_id}: {d.name} ({d.region}), round-trip transport "
-            f"${d.transport_rt_usd}/person, tags: {', '.join(d.tags)}"
-        )
-        if fd.windows:
-            earliest = min(w.start_date for w in fd.windows)
-            latest_end = max(w.start_date + timedelta(days=w.nights) for w in fd.windows)
-            nights = sorted({w.nights for w in fd.windows})
-            lines.append(
-                f"dates: earliest start {earliest.isoformat()}, latest end "
-                f"{latest_end.isoformat()}, allowed nights {', '.join(map(str, nights))}"
-            )
-        lines.append("lodging id | name | tier | $/night | sleeps | tags")
-        for lid in fd.lodging_ids:
-            lg = cat.lodging(lid)
-            lines.append(
-                f"{lid} | {lg.name} | {lg.tier} | {lg.price_per_night_usd} | "
-                f"{lg.sleeps} | {', '.join(lg.tags)}"
-            )
-        lines.append("activity id | name | duration | $/person | tags")
-        for aid in fd.activity_ids:
-            a = cat.activity(aid)
-            lines.append(
-                f"{aid} | {a.name} | {a.duration} | {a.cost_pp_usd} | "
-                f"{', '.join(a.tags)}"
-            )
-        lines.append("")
-    return lines
 
 
 def _traveler_lines(ctx: NegotiationContext) -> list[str]:
@@ -150,7 +113,7 @@ def mediator_instructions(
             "option is too expensive.",
             "",
             "# Feasible set",
-            *_feasible_lines(ctx),
+            *feasible_set_lines(ctx.feasible, ctx.catalog),
             "# Travelers (public profiles)",
             *_traveler_lines(ctx),
             "",

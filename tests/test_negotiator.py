@@ -331,10 +331,16 @@ def test_choose_effort_rules() -> None:
     assert choose_effort(_ctx(round=2, verdicts=[good])) == "low"
     assert choose_effort(_ctx(round=2, verdicts=[bad])) == "medium"
     assert choose_effort(_ctx(round=2, verdicts=[[]])) == "medium"  # all rejected
-    # Final round: high only if no option so far reached a min of 4.
-    assert choose_effort(_ctx(round=3, verdicts=[bad, []]), max_rounds=3) == "high"
-    assert choose_effort(_ctx(round=3, verdicts=[good, bad]), max_rounds=3) == "medium"
-    assert choose_effort(_ctx(round=3, verdicts=[bad, good]), max_rounds=3) == "low"
+    assert choose_effort(_ctx(round=3, verdicts=[good, bad])) == "medium"
+    assert choose_effort(_ctx(round=3, verdicts=[bad, good])) == "low"
+
+
+def test_choose_effort_never_high() -> None:
+    cases = [[], _verdicts({"ana": [0]}), _verdicts({"ana": [3]}), _verdicts({"ana": [9]})]
+    for rnd in range(1, 6):
+        for history in (cases, [[]] * 4, [cases[1]] * 4):
+            ctx = _ctx(round=rnd, verdicts=list(history[: rnd - 1]))
+            assert choose_effort(ctx) in ("low", "medium")
 
 
 # --------------------------------------------------------------- privacy
@@ -514,15 +520,12 @@ async def test_all_rejected_round_critic_revises_and_bans_pair(monkeypatch) -> N
     runner = FakeRunner({}, options=[_miami()])
     result, events = await _run(monkeypatch, runner, max_rounds=3)
     critics = [CriticReport.model_validate(e.payload) for e in events if e.type == "critic"]
-    assert [c.verdict for c in critics] == ["revise", "revise", "revise"]
+    assert [c.verdict for c in critics] == ["revise", "revise"]
     assert result.itinerary is None and result.deadlock is True
-    # Effort: low in round 1, medium after everything was rejected, high in the
-    # final round with nothing at min >= 4.
-    assert [u.agent for u in result.usage] == [
-        "mediator[low]",
-        "mediator[medium]",
-        "mediator[high]",
-    ]
+    # Effort: low in round 1, medium after everything was rejected. Round 2 is no
+    # better than round 1 (nothing scored), so it stops early.
+    assert [u.agent for u in result.usage] == ["mediator[low]", "mediator[medium]"]
+    assert events[-1].payload["stop_reason"] == "no_improvement"
 
 
 @sync
@@ -604,3 +607,75 @@ async def test_default_mediator_has_no_tool(monkeypatch) -> None:
     runner.run = run
     await _run(monkeypatch, runner)
     assert seen == [[]]
+
+
+
+# --------------------------------------------------------------- v3: stopping
+
+
+def _stop_reason(events: list[NegotiationEvent]) -> str:
+    assert events[-1].type == "final"
+    return events[-1].payload["stop_reason"]
+
+
+@sync
+async def test_early_stop_when_min_does_not_improve(monkeypatch) -> None:
+    # Round 2's best min (4) does not beat round 1's (5): stop before round 3,
+    # return round 1's option.
+    scores = {
+        1: {"ana": 5, "ben": 9, "cat": 9},
+        2: {"ana": 4, "ben": 9, "cat": 9},
+        3: {"ana": 9, "ben": 9, "cat": 9},
+    }
+    result, events = await _run(monkeypatch, FakeRunner(scores), max_rounds=3)
+    assert result.rounds == 2 and result.deadlock is True
+    assert [v.scores[0].score for v in result.verdicts] == [5, 9, 9]
+    assert _stop_reason(events) == "no_improvement"
+    assert [e.type for e in events].count("round_start") == 2
+
+
+@sync
+async def test_no_early_stop_when_min_improves(monkeypatch) -> None:
+    scores = {
+        1: {"ana": 3, "ben": 9, "cat": 9},
+        2: {"ana": 4, "ben": 9, "cat": 9},
+        3: {"ana": 5, "ben": 9, "cat": 9},
+    }
+    result, events = await _run(monkeypatch, FakeRunner(scores), max_rounds=3)
+    assert result.rounds == 3 and result.deadlock is True
+    assert _stop_reason(events) == "max_rounds"
+
+
+@sync
+async def test_stop_reason_on_every_path(monkeypatch) -> None:
+    agree = {1: {"ana": 7, "ben": 7, "cat": 7}}
+    _, events = await _run(monkeypatch, FakeRunner(agree))
+    assert _stop_reason(events) == "agreed"
+
+    low = {1: {"ana": 2, "ben": 2, "cat": 2}, 2: {"ana": 9, "ben": 9, "cat": 9}}
+    _, events = await _run(monkeypatch, FakeRunner(low, traveler_delay_s=0.2), time_budget_s=0.3)
+    assert _stop_reason(events) == "time"
+
+    monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_S", 0.1)
+    slow = FakeRunner({1: {"ana": 5, "ben": 9, "cat": 9}}, mediator_delay_s={2: 1.0})
+    result, events = await _run(monkeypatch, slow)
+    assert _stop_reason(events) == "time"
+    # The timed-out call is counted, with latency and zero tokens.
+    timeout = [u for u in result.usage if u.agent == "mediator[timeout]"]
+    assert len(timeout) == 1
+    assert timeout[0].latency_ms >= 100 and timeout[0].input_tokens == 0
+    assert timeout[0].output_tokens == 0
+
+    class Broken(FakeRunner):
+        async def run(self, agent, input, context=None, **kw):  # noqa: A002
+            if agent.name.startswith("mediator"):
+                raise RuntimeError("model down")
+            return await super().run(agent, input, context=context, **kw)
+
+    _, events = await _run(monkeypatch, Broken({}))
+    assert _stop_reason(events) == "error"
+
+    empty = FeasibleSet(destinations={}, binding_constraint="Dates: no overlap")
+    monkeypatch.setattr(checker, "feasible_set", lambda group, catalog: empty)
+    _, events = await _run(monkeypatch, FakeRunner({}))
+    assert _stop_reason(events) == "infeasible"
