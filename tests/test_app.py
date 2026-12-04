@@ -298,8 +298,9 @@ def test_final_carries_trace_url_and_summary(
             seen.update(kw)
 
     @asynccontextmanager
-    async def fake_trace(scenario_id):
+    async def fake_trace(scenario_id, *, public=False):
         seen["input"] = scenario_id
+        seen["public"] = public
         yield RunTrace(url="https://langfuse.example/trace/abc", _span=Span())
 
     monkeypatch.setattr(app_module, "negotiation_trace", fake_trace)
@@ -307,6 +308,28 @@ def test_final_carries_trace_url_and_summary(
     final = events[-1]["payload"]
     assert final["trace_url"] == "https://langfuse.example/trace/abc"
     assert seen["input"] == "easy"
+    assert seen["public"] is True  # presets are public so graders can open the trace
     out = seen["output"]
     assert out["destination_id"] == final["itinerary"]["destination_id"]
     assert out["model_calls"] == len(final["usage"]) and out["deadlock"] is False
+
+
+def test_custom_group_trace_is_not_public(
+    client: TestClient, fast, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import asynccontextmanager
+
+    from observability.tracing import RunTrace
+
+    seen: dict = {}
+
+    @asynccontextmanager
+    async def fake_trace(scenario_id, *, public=False):
+        seen.update(input=scenario_id, public=public)
+        yield RunTrace()
+
+    monkeypatch.setattr(app_module, "negotiation_trace", fake_trace)
+    body = load_scenarios()[0].group.model_dump(mode="json")
+    with client.stream("POST", "/api/negotiate", json=body) as r:
+        assert "final" in "".join(r.iter_lines())
+    assert seen == {"input": None, "public": False}

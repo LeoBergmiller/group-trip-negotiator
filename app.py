@@ -215,7 +215,10 @@ async def _run(
     catalog = _catalog()
 
     try:
-        async with negotiation_trace(scenario_id) as trace:
+        # Only preset traces are public (graders open them without an account);
+        # custom groups carry real people's private fields and stay private.
+        public = scenario_id is not None and scenario_id in _scenarios()
+        async with negotiation_trace(scenario_id, public=public) as trace:
 
             async def emit(ev: NegotiationEvent) -> None:
                 nonlocal sent_final
