@@ -53,6 +53,7 @@
     .banner.error { background: #fdecec; border: 1px solid #f3b4b4; color: #8a1f1f; }
     .banner.deadlock { background: #fff6e6; border: 1px solid #f1cf8f; color: #7a4d00; }
     .banner.infeasible { background: #f3f4f7; border: 1px solid #c9cdd8; color: #333a4d; }
+    .banner.agreed { background: #e9f7ef; border: 1px solid #a8dcbc; color: #1d5e36; }
     .banner.fake { background: #eef2fb; border: 1px dashed var(--accent); color: #2a3f73; font-size: 13px; }
     .final { border: 2px solid var(--good); }
     .final > h3 { color: var(--good); }
@@ -133,7 +134,8 @@
    round_start: {round}       proposal: {round, options: Itinerary[], rejected?: [{itinerary, violations: str[]}]}
    verdict: TravelerVerdict   critic: CriticReport        clarification: any object
    error: {message} (may be non-fatal: the run continues until "final" or the stream ends)
-   final: NegotiationResult, plus optional binding_constraint (str), trace_url (str) and fake (bool).
+   final: NegotiationResult, plus stop_reason (str), outcome ({kind, message}, set by app.py),
+          and optional binding_constraint (str), trace_url (str) and fake (bool).
    Budget/dealbreaker reasons arrive already scrubbed by the server (constraints/public_text.py). */
 
 const state = { scenarios: [], catalog: null, selected: null, running: false, timer: null,
@@ -305,17 +307,18 @@ const handlers = {
     const tl = $("timeline");
     if (r.fake) tl.prepend(el("div", { class: "banner fake" },
       "FAKE run (FAKE_NEGOTIATE=1): scripted events, no model calls, token numbers are made up."));
-    if (r.binding_constraint) {
-      // Infeasible group: the hard limits rule everything out. Not a deadlock.
-      tl.append(el("div", { class: "banner infeasible" }, "No trip is possible. ", el("br"), r.binding_constraint));
-    } else if (!r.itinerary) {
-      tl.append(el("div", { class: "banner deadlock" },
-        `Deadlock after ${r.rounds} round${r.rounds === 1 ? "" : "s"}: no option satisfied everyone's hard limits.`));
-    } else {
-      if (r.deadlock) tl.append(el("div", { class: "banner deadlock" },
-        "No full agreement. Showing the best checked option."));
+    // app.py always sets outcome; the fallback only guards against a blank result.
+    const o = r.outcome || (r.itinerary
+      ? { kind: r.deadlock ? "partial" : "agreed", message: r.deadlock ? "No full agreement." : "Everyone agreed." }
+      : { kind: "empty", message: "No trip to show. Please run it again." });
+    const bannerClass = { agreed: "agreed", partial: "deadlock", error: "deadlock",
+                          fallback: "deadlock", infeasible: "infeasible", empty: "error" }[o.kind] || "deadlock";
+    const banner = el("div", { class: `banner ${bannerClass}`, "data-outcome": o.kind }, o.message);
+    if (o.kind === "infeasible" && r.binding_constraint) banner.append(el("br"), r.binding_constraint);
+    tl.append(banner);
+    if (r.itinerary && o.kind !== "infeasible") {
       const card = itineraryCard(r.itinerary, "final");
-      card.prepend(el("h3", {}, "Final itinerary"));
+      card.prepend(el("h3", {}, o.kind === "fallback" ? "Basic plan (not negotiated)" : "Final itinerary"));
       const cost = r.check && Object.values(r.check.cost_per_traveler || {})[0];
       if (cost) card.append(el("div", { class: "meta" },
         `Per person: $${cost.total} (travel $${cost.transport} + lodging $${cost.lodging_share} + activities $${cost.activities})`));

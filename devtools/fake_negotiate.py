@@ -104,7 +104,10 @@ async def fake_negotiate(
     max_rounds: int = 3,
     time_budget_s: float = 150,
     step_s: float = DEFAULT_STEP_S,
+    stop_reason: str = "agreed",
 ) -> NegotiationResult:
+    """`stop_reason` is what the final event reports; anything but "agreed" also
+    sets deadlock=True, as the real negotiate() does."""
     start = time.perf_counter()
     usage: list[Usage] = []
 
@@ -163,9 +166,10 @@ async def fake_negotiate(
     await send("critic", critic.model_dump(mode="json"))
 
     result = NegotiationResult(
-        itinerary=options[best], check=check, rounds=1, deadlock=False,
-        verdicts=verdicts, usage=usage,
+        itinerary=options[best], check=check, rounds=1,
+        deadlock=stop_reason != "agreed", verdicts=verdicts, usage=usage,
         wall_ms=round((time.perf_counter() - start) * 1000),
     )
-    await send("final", result.model_dump(mode="json") | {"fake": True})
+    await send("final", result.model_dump(mode="json")
+               | {"fake": True, "stop_reason": stop_reason})
     return result
