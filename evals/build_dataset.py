@@ -56,6 +56,9 @@ def build_row(seed: int, size: int, catalog: Catalog) -> tuple[dict, dict]:
         "descriptions": sg.descriptions,
         "oracle_itinerary": oracle_it.model_dump(mode="json"),
         "oracle_min": oracle_min,
+        # Mean and max of the min over RANDOM_DRAWS random_feasible draws.
+        "random_mean_min": statistics.mean(draws),
+        "random_max_min": max(draws),
     }
     stats = {
         "seed": seed,
