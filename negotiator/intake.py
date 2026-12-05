@@ -59,11 +59,14 @@ Rules:
 - available_start / available_end: the first and last day they are free (inclusive),
   as YYYY-MM-DD. Resolve relative dates from today; always pick the next future
   occurrence (e.g. "first week of March" is March 1-7 of the next March to come).
+  A window ("between X and Y", "X to Y") gives both dates: available_start is X
+  and available_end is Y. Never ask which days inside the window they want.
   "the week of X" gives both dates, X to X+6 days: do not ask. A month alone
   ("sometime in April") or a season is unclear: ask. If only one end of the range is known, ask.
 - must_do_tags: things they clearly want ("I love X", "X is my thing", "X please"),
-  using only these tags: {tags}. Use a tag whenever the wish falls under it
-  (restaurants or street food -> food, concerts -> live_music).
+  using only these tags: {tags}. Use a tag when the wish falls under it
+  (restaurants or street food -> food, concerts -> live_music, spa -> wellness).
+  Do not add tags for things they did not mention: wanting nature is not hiking.
   must_do_notes: specific wishes that no tag captures, in a few words each.
 - dealbreaker_tags: ONLY things they strongly refuse. A dealbreaker removes every
   option that has it, so when in doubt it is not a dealbreaker. Strong refusals say
