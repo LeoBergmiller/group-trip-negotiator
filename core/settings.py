@@ -32,6 +32,8 @@ class Settings:
     # Dev only: replace negotiate() with a scripted fake. Never on by default.
     fake_negotiate: bool = os.getenv("FAKE_NEGOTIATE", "0") == "1"
     fake_step_s: float = float(os.getenv("FAKE_STEP_S", "1.0"))
+    # Dev only, with FAKE_NEGOTIATE=1: the stop_reason the fake run ends with.
+    fake_stop_reason: str = os.getenv("FAKE_STOP_REASON", "agreed")
     sse_keepalive_s: float = float(os.getenv("SSE_KEEPALIVE_S", "15"))
     negotiate_timeout_s: float = float(os.getenv("NEGOTIATE_TIMEOUT_S", "270"))
     # Agents SDK trace export to OpenAI. Off by default; Langfuse replaces it when set.

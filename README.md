@@ -34,8 +34,9 @@ and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 mo
   it was (for example "over one traveler's budget").
 - **A final itinerary card:** destination, dates, lodging, day-by-day activities,
   per-person cost, every traveler's score, and what each person compromised on.
-  - This group usually stops with **"No full agreement. Showing the best checked option."**
-    when another round doesn't improve the least happy traveler's score.
+  - A banner above it says why the run stopped. This group usually ends with **"No full
+    agreement, showing the fairest option checked."** when another round doesn't improve the
+    least happy traveler's score. If everyone agrees, it says **"Everyone agreed."**
 - **A View trace link** in the summary row. It opens the Langfuse trace without logging in.
   If it says the trace isn't found, wait a few seconds and reload: traces arrive shortly after
   the run ends.
@@ -104,7 +105,8 @@ Needs Google Cloud credentials with Vertex AI access (`gcloud auth application-d
 Environment variables (put them in `.env`):
 - `VERTEXAI_PROJECT`: required.
 - Optional: `VERTEX_LOCATION`, `MEDIATOR_MODEL`, `TRAVELER_MODEL`, `LANGFUSE_PUBLIC_KEY`,
-  `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`, `FAKE_NEGOTIATE` (`1` = scripted run, no model calls).
+  `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`, `FAKE_NEGOTIATE` (`1` = scripted run, no model calls),
+  `FAKE_STOP_REASON` (with `FAKE_NEGOTIATE=1`: the stop reason the scripted run ends with).
 
 ## Catalog
 

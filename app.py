@@ -152,7 +152,8 @@ def _negotiate_fn() -> NegotiateFn:
 
         async def fake(group: GroupRequest, catalog: Catalog, emit, **kw: Any):
             return await fake_negotiate(
-                group, catalog, emit, step_s=settings.fake_step_s, **kw
+                group, catalog, emit, step_s=settings.fake_step_s,
+                stop_reason=settings.fake_stop_reason, **kw
             )
 
         return fake
@@ -181,6 +182,41 @@ def _log_run(scenario_id: str, payload: dict[str, Any]) -> None:
     )
 
 
+# What the page says for each stop_reason when there is an itinerary to show.
+_NO_AGREEMENT = "No full agreement, showing the fairest option checked."
+STOP_MESSAGES: dict[str, tuple[str, str]] = {  # stop_reason -> (kind, message)
+    "agreed": ("agreed", "Everyone agreed."),
+    "no_improvement": ("partial", _NO_AGREEMENT),
+    "max_rounds": ("partial", _NO_AGREEMENT),
+    "time": ("partial", _NO_AGREEMENT),
+    "error": ("error", "The agents had a problem, showing the best option found so far."),
+    "fallback": ("fallback", "The agents didn't respond in time, showing a basic "
+                             "valid plan (not negotiated)."),
+}
+INFEASIBLE_MESSAGE = "No trip is possible."
+EMPTY_MESSAGES = {  # no itinerary, but the group was feasible
+    "problem": "The agents had a problem before finding a valid trip. "
+               "Please run it again.",
+    "none": "The agents didn't find a trip that passes everyone's hard limits. "
+            "Please run it again.",
+}
+
+
+def outcome(payload: dict[str, Any]) -> dict[str, str]:
+    """{"kind", "message"} for a final payload, so the page never shows a blank
+    result. kind: agreed | partial | error | fallback | infeasible | empty."""
+    reason = payload.get("stop_reason")
+    if reason == "infeasible" or payload.get("binding_constraint"):
+        return {"kind": "infeasible", "message": INFEASIBLE_MESSAGE}
+    if not payload.get("itinerary"):
+        key = "problem" if reason in ("error", "fallback") else "none"
+        return {"kind": "empty", "message": EMPTY_MESSAGES[key]}
+    if reason not in STOP_MESSAGES:  # missing or new: fall back on deadlock
+        reason = "max_rounds" if payload.get("deadlock") else "agreed"
+    kind, message = STOP_MESSAGES[reason]
+    return {"kind": kind, "message": message}
+
+
 def _final_summary(payload: dict[str, Any]) -> dict[str, Any]:
     """Root-span output: what was decided and what it cost, no private values."""
     usage = payload.get("usage") or []
@@ -192,6 +228,7 @@ def _final_summary(payload: dict[str, Any]) -> dict[str, Any]:
         "nights": it.get("nights"),
         "rounds": payload.get("rounds"),
         "deadlock": payload.get("deadlock"),
+        "stop_reason": payload.get("stop_reason"),
         "binding_constraint": payload.get("binding_constraint"),
         "model_calls": len(usage),
         "input_tokens": sum(u.get("input_tokens", 0) for u in usage),
@@ -225,6 +262,7 @@ async def _run(
                 payload = public_payload(ev.type, ev.payload, group, catalog)
                 if ev.type == "final":
                     sent_final = True
+                    payload = payload | {"outcome": outcome(payload)}
                     if trace.url:
                         payload = payload | {"trace_url": trace.url}
                     _log_run(label, payload)

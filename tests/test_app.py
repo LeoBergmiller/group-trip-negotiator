@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 import app as app_module
 from catalog.catalog import load_catalog
 from constraints.checker import check_itinerary, feasible_set
-from core.schemas import Itinerary, NegotiationEvent
+from core.schemas import Itinerary, NegotiationEvent, NegotiationResult
 from devtools.fake_negotiate import fake_negotiate
 from negotiator import negotiation
 from presets.scenarios import load_scenarios
@@ -333,3 +333,85 @@ def test_custom_group_trace_is_not_public(
     with client.stream("POST", "/api/negotiate", json=body) as r:
         assert "final" in "".join(r.iter_lines())
     assert seen == {"input": None, "public": False}
+
+
+# ------------------------------------------------------------- stop reasons
+
+NO_AGREEMENT = "No full agreement, showing the fairest option checked."
+
+
+@pytest.mark.parametrize(("reason", "kind", "message"), [
+    ("agreed", "agreed", "Everyone agreed."),
+    ("no_improvement", "partial", NO_AGREEMENT),
+    ("max_rounds", "partial", NO_AGREEMENT),
+    ("time", "partial", NO_AGREEMENT),
+    ("error", "error", "The agents had a problem, showing the best option found so far."),
+    ("fallback", "fallback",
+     "The agents didn't respond in time, showing a basic valid plan (not negotiated)."),
+])
+def test_each_stop_reason_gets_its_message(
+    client: TestClient, fast, reason: str, kind: str, message: str
+) -> None:
+    fast(fake_stop_reason=reason)
+    events, _ = _stream(client, "conflict")
+    final = events[-1]["payload"]
+    assert events[-1]["type"] == "final"
+    assert final["stop_reason"] == reason
+    assert final["deadlock"] is (reason != "agreed")
+    assert final["itinerary"] is not None
+    assert final["outcome"] == {"kind": kind, "message": message}
+
+
+def test_infeasible_keeps_no_trip_message(client: TestClient, fast) -> None:
+    events, _ = _stream(client, "impossible")
+    p = events[-1]["payload"]
+    assert p["outcome"] == {"kind": "infeasible", "message": "No trip is possible."}
+    assert p["binding_constraint"]  # shown under the message
+
+
+def _final_only(payload: dict):
+    """A negotiate() that emits just one final event with `payload`."""
+
+    async def negotiate(group, catalog, emit, **k):
+        result = NegotiationResult(itinerary=None, check=None, rounds=2, deadlock=True,
+                                   verdicts=[], usage=[], wall_ms=1)
+        await emit(NegotiationEvent(type="final", round=2, ts=0,
+                                    payload=result.model_dump(mode="json") | payload))
+        return result
+
+    return negotiate
+
+
+@pytest.mark.parametrize(("reason", "words"), [
+    ("max_rounds", "didn't find a trip"),
+    ("no_improvement", "didn't find a trip"),
+    ("error", "had a problem"),
+    ("fallback", "had a problem"),
+    (None, "didn't find a trip"),
+])
+def test_final_without_itinerary_is_never_blank(
+    client: TestClient, fast, monkeypatch: pytest.MonkeyPatch, reason, words: str
+) -> None:
+    fast(fake_negotiate=False)
+    monkeypatch.setattr(negotiation, "negotiate",
+                        _final_only({} if reason is None else {"stop_reason": reason}))
+    events, _ = _stream(client, "easy")
+    o = events[-1]["payload"]["outcome"]
+    assert o["kind"] == "empty" and words in o["message"]
+    assert "run it again" in o["message"]
+
+
+@pytest.mark.parametrize(("payload", "kind"), [
+    ({"itinerary": {"x": 1}, "deadlock": False}, "agreed"),  # stop_reason missing
+    ({"itinerary": {"x": 1}, "deadlock": True}, "partial"),
+    ({"itinerary": {"x": 1}, "deadlock": True, "stop_reason": "something_new"}, "partial"),
+    ({"itinerary": None, "binding_constraint": "Dates: ..."}, "infeasible"),
+])
+def test_outcome_falls_back_on_deadlock(payload: dict, kind: str) -> None:
+    assert app_module.outcome(payload)["kind"] == kind
+
+
+def test_page_renders_the_outcome_banner(client: TestClient) -> None:
+    html = client.get("/").text
+    assert "r.outcome" in html and "data-outcome" in html
+    assert "Deadlock after" not in html  # old blank-ish no-itinerary text is gone
