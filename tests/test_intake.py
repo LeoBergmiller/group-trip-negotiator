@@ -143,11 +143,12 @@ def test_custom_requests_never_use_a_query_string() -> None:
 
 def test_gold_set_shape() -> None:
     gold = load_gold()
-    assert len(gold) == 15 and len({g["id"] for g in gold}) == 15
+    assert len(gold) == 18 and len({g["id"] for g in gold}) == 18
     asks = [g for g in gold if g["expect"].get("questions")]
     assert 3 <= len(asks) <= 6
     texts = " ".join(g["text"] for g in gold).lower()
-    for phrase in ("$800 max", "no more than 800 bucks", "next month", "can't stand"):
+    for phrase in ("$800 max", "no more than 800 bucks", "next month", "can't stand",
+                   "not really into", "absolutely no"):
         assert phrase in texts
     for g in gold:
         if not g["expect"].get("questions"):

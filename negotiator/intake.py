@@ -54,24 +54,33 @@ Return exactly one of:
 Rules:
 - budget_max_usd: the most they will spend in total, in whole US dollars. "$800 max",
   "no more than 800 bucks", "around 1.2k tops" are all budgets. Never guess a budget
-  that was not stated; ask instead.
+  that was not stated; ask instead. "No budget" or "whatever it costs" is not a
+  budget: ask, and never return 0.
 - available_start / available_end: the first and last day they are free (inclusive),
   as YYYY-MM-DD. Resolve relative dates from today; always pick the next future
   occurrence (e.g. "first week of March" is March 1-7 of the next March to come).
-  "the week of X" is X to X+6 days. A month alone ("sometime in April") or a season
-  is unclear: ask. If only one end of the range is known, ask.
-- must_do_tags: things they clearly want, using only these tags: {tags}.
+  "the week of X" gives both dates, X to X+6 days: do not ask. A month alone
+  ("sometime in April") or a season is unclear: ask. If only one end of the range is known, ask.
+- must_do_tags: things they clearly want ("I love X", "X is my thing", "X please"),
+  using only these tags: {tags}. Use a tag whenever the wish falls under it
+  (restaurants or street food -> food, concerts -> live_music).
   must_do_notes: specific wishes that no tag captures, in a few words each.
-- dealbreaker_tags: things they refuse or hate, even if said casually ("I can't stand
-  clubs" means nightlife). Only these tags.
+- dealbreaker_tags: ONLY things they strongly refuse. A dealbreaker removes every
+  option that has it, so when in doubt it is not a dealbreaker. Strong refusals say
+  "never", "won't", "refuse", "absolutely no", "hard no", "dealbreaker", "can't stand",
+  "hate", or that they can't do it at all (e.g. for health reasons). "I can't stand
+  clubs" means nightlife. Mild or hedged dislikes ("not really into", "not my thing",
+  "would rather not", "not a big fan") are NOT dealbreakers: mention them in
+  soft_preferences instead. Only these tags.
 - dealbreaker_destination_ids: places they refuse to go, using only these ids:
 {destinations}
 - min_lodging_tier: budget, mid or upscale, only if they say what standard of place
   they need (e.g. "no hostels" means mid). Otherwise null.
 - soft_preferences: one or two sentences of their OTHER preferences (pace, vibe,
-  food style). It is shared with the group, so never mention their budget or any
-  amount, their dates, or anything they refuse or dislike: those go only in the
-  fields above. Empty if nothing else was said.
+  food style) and any mild dislikes (e.g. "not really into museums"). It is shared
+  with the group, so never mention their budget or any amount, their dates, or
+  their dealbreakers: those go only in the fields above. Empty if nothing else was
+  said.
 - name: "{name}".
 Never ask about tags, lodging, dealbreakers or preferences. Do not invent anything
 that was not said."""
