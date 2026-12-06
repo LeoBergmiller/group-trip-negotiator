@@ -11,21 +11,23 @@ Every venue, price and date comes from a curated catalog.
 
 ## Grader tasks
 
-Times below were measured on the live site (real model calls to Vertex AI Gemini 3.5 Flash
-and Flash-Lite). Model latency varies, so expect some spread.
+Times below are ranges from 3 runs of each task on the live site (real model calls to
+Vertex AI Gemini 3.5 Flash and Flash-Lite). Model latency varies, so expect some spread.
+If a model call stalls, the app retries it, so an occasional run takes longer than these
+ranges, but it still ends with a result.
 
 ### 1. Impossible: stopped by code, no model calls
 1. On the **Preset groups** tab, click **Impossible: no shared dates**.
 2. Click **Run negotiation**.
 
-**You should see:** in under 1 s (0.9 s measured), a gray banner: "No trip is possible. Dates: Ava (Mar 1–5)
-and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 model calls**.
+**You should see:** in about 1 s or less (0.2–1.0 s measured), a gray banner: "No trip is
+possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 model calls**.
 
 ### 2. Conflict: a real negotiation
 1. On the **Preset groups** tab, click **Conflict: four different trips**.
 2. Click **Run negotiation**.
 
-**You should see** (41–73 s measured over two runs: 2 rounds, 10 model calls, about 23k tokens):
+**You should see** (36–58 s measured: 2–3 rounds, 10–15 model calls, 23k–35k tokens):
 - **Rounds streaming in live.** Each round shows:
   - the mediator's options as cards, with each traveler's score out of 10 as colored chips;
   - each traveler's objections and concessions;
@@ -35,8 +37,12 @@ and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 mo
 - **A final itinerary card:** destination, dates, lodging, day-by-day activities,
   per-person cost, every traveler's score, and what each person compromised on.
   - A banner above it says why the run stopped. This group usually ends with **"No full
-    agreement, showing the fairest option checked."** when another round doesn't improve the
-    least happy traveler's score. If everyone agrees, it says **"Everyone agreed."**
+    agreement, showing the fairest option checked."**: after 3 rounds, or earlier when a
+    round doesn't improve the least happy traveler's score. In our runs the pick was
+    Philadelphia. If everyone agrees, it says **"Everyone agreed."**
+  - Rarely, if the agents fail, you may instead see **"The agents had a problem, showing the
+    best option found so far."**, or **"The agents didn't respond in time, showing a basic
+    valid plan (not negotiated)."** with a card titled **"Basic plan (not negotiated)"**.
 - **A View trace link** in the summary row. It opens the Langfuse trace without logging in.
   If it says the trace isn't found, wait a few seconds and reload: traces arrive shortly after
   the run ends.
@@ -59,7 +65,7 @@ and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 mo
    ```
 2. Click **Read descriptions**.
 
-   **You should see:** in about 2 s, a **confirm card** for each traveler with what was read:
+   **You should see:** in 1–3 s, a **confirm card** for each traveler with what was read:
    - budget;
    - free from / until;
    - **Wants** and **Won't do** tags (for Maya, "nightlife" is under Won't do);
@@ -73,9 +79,10 @@ and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 mo
    stays disabled.
 3. Click **Run negotiation**.
 
-   **You should see:** the same live timeline as task 2, ending in a final itinerary (74 s
-   measured: 2 rounds, 8 model calls, about 21k tokens). In our runs the group agreed in 1–2
-   rounds (San Juan or Asheville).
+   **You should see:** the same live timeline as task 2, ending in a final itinerary (53–66 s
+   measured: 3 rounds, 9–13 model calls, 23k–31k tokens). In our runs the group usually
+   agreed on New Orleans in round 3 (**"Everyone agreed."**); once it ended on Philadelphia
+   with "No full agreement, showing the fairest option checked."
    Custom-group traces are private: their **View trace** link needs a Langfuse login.
 
 ## Concepts and where they are used
