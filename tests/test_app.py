@@ -347,7 +347,8 @@ NO_AGREEMENT = "No full agreement, showing the fairest option checked."
     ("time", "partial", NO_AGREEMENT),
     ("error", "error", "The agents had a problem, showing the best option found so far."),
     ("fallback", "fallback",
-     "The agents didn't respond in time, showing a basic valid plan (not negotiated)."),
+     "The agents couldn't settle on a valid plan, so this is a basic valid plan built "
+     "by code (not negotiated)."),
 ])
 def test_each_stop_reason_gets_its_message(
     client: TestClient, fast, reason: str, kind: str, message: str

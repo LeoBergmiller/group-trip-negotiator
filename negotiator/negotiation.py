@@ -28,14 +28,20 @@ from core.schemas import (
 from core.state import EmitFn, NegotiationContext
 from negotiator.fallback import fallback_itinerary
 from negotiator.fanout import evaluate
-from negotiator.mediator import MEDIATOR_CALL_TIMEOUT_S, Pair, make_mediator_agent
+from negotiator.mediator import (
+    MEDIATOR_CALL_TIMEOUT_MEDIUM_S,
+    MEDIATOR_CALL_TIMEOUT_S,
+    Pair,
+    make_mediator_agent,
+)
 from negotiator.privacy import generic_reason
 from negotiator.reasoning import choose_effort
 
 logger = logging.getLogger(__name__)
 
 ACCEPT_MIN_SCORE = 6
-MEDIATOR_TIMEOUT_S = MEDIATOR_CALL_TIMEOUT_S  # per call (30 s); a hang costs one call
+MEDIATOR_TIMEOUT_S = MEDIATOR_CALL_TIMEOUT_S  # per call at low effort (30 s)
+MEDIATOR_TIMEOUT_MEDIUM_S = MEDIATOR_CALL_TIMEOUT_MEDIUM_S  # medium/high effort (40 s)
 # Waits before the 1st and 2nd retry after a rate limit (429).
 RATE_LIMIT_BACKOFF_S = (3, 8)
 # One check_options call, one optional re-check, the answer, and one spare turn.
@@ -95,6 +101,11 @@ def _is_rate_limit(e: BaseException) -> bool:
     return False
 
 
+def _call_timeout_s(effort: str | None) -> float:
+    """wait_for limit for one mediator call (module constants, so tests can patch)."""
+    return MEDIATOR_TIMEOUT_MEDIUM_S if effort in ("medium", "high") else MEDIATOR_TIMEOUT_S
+
+
 def _is_timeout(e: BaseException) -> bool:
     return isinstance(e, TimeoutError) or type(e).__name__ in ("Timeout", "APITimeoutError")
 
@@ -106,11 +117,13 @@ async def _propose(
     effort: str,
     with_tool: bool,
     deadline: float = float("inf"),
+    retry_timeout: bool = True,
 ) -> Proposal | None:
     """One mediator call, with retries we control (LiteLLM's own are off):
 
     - rate limit (429): wait RATE_LIMIT_BACKOFF_S[0], retry; then [1], retry;
-    - timeout (MEDIATOR_TIMEOUT_S per call): retry once at "low" effort;
+    - timeout (_call_timeout_s: 30 s low, 40 s medium/high): retry once at "low"
+      effort, unless retry_timeout is False (final round with a valid option in hand);
     - any other failure (bad output, model error): retry once.
     No retry starts after `deadline` (a time.perf_counter() value).
 
@@ -131,6 +144,7 @@ async def _propose(
             with_tool=with_tool, retry=attempt > 1,
         )
         start = time.perf_counter()
+        call_timeout = _call_timeout_s(effort)
         error: BaseException
         tokens_back = False
         try:
@@ -141,7 +155,7 @@ async def _propose(
                     context=ctx,
                     max_turns=MEDIATOR_MAX_TURNS,
                 ),
-                timeout=MEDIATOR_TIMEOUT_S,
+                timeout=call_timeout,
             )
         except asyncio.CancelledError:
             raise
@@ -185,7 +199,7 @@ async def _propose(
         wait: float | None = None
         if kind == "rate_limit" and backoffs:
             wait = backoffs.pop(0)
-        elif kind == "timeout" and not timeout_retried:
+        elif kind == "timeout" and not timeout_retried and retry_timeout:
             timeout_retried, wait, effort = True, 0, "low"
         elif kind == "other" and not other_retried:
             other_retried, wait = True, 0
@@ -194,7 +208,7 @@ async def _propose(
             continue
 
         what = (
-            f"timed out after {MEDIATOR_TIMEOUT_S} s" if kind == "timeout"
+            f"timed out after {call_timeout:g} s" if kind == "timeout"
             else f"failed: {type(error).__name__}"
         )
         await _emit(
@@ -374,10 +388,14 @@ async def negotiate(
         )
         await _emit(ctx, "round_start", {"round": r, "effort": effort})
 
+        # Last allowed round with a checker-valid option already in hand: a hung
+        # call is not retried; the run stops ("time") with the best option so far.
+        have_valid = best is not None or unscored is not None
+        retry_timeout = not (r == max_rounds and have_valid)
         try:
             proposal = await _propose(
                 ctx, rejected, do_not_propose, effort, mediator_tool,
-                deadline=start + time_budget_s,
+                deadline=start + time_budget_s, retry_timeout=retry_timeout,
             )
         except _MediatorTimeout:
             stop_reason = "time"

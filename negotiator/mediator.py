@@ -19,8 +19,18 @@ Pair = tuple[str, str]  # (destination_id, lodging_id)
 # Per-call limits. Retries are done by negotiation._propose, never inside LiteLLM, so
 # a 429 or a hang is visible and bounded. Medium effort has used ~5.3k output tokens
 # (thinking included); a call past this cap fails fast instead of running on.
-MEDIATOR_CALL_TIMEOUT_S = 30
-MEDIATOR_MAX_OUTPUT_TOKENS = 8000
+# Measured: medium calls reach ~7.1k output tokens and ~28.5 s, and two normal calls
+# went past 8k, hence 10k and a longer wait for medium (and high) effort.
+MEDIATOR_CALL_TIMEOUT_S = 30  # low effort / provider default
+MEDIATOR_CALL_TIMEOUT_MEDIUM_S = 40  # medium and high effort
+MEDIATOR_MAX_OUTPUT_TOKENS = 10_000
+
+
+def mediator_call_timeout_s(effort: str | None) -> int:
+    """Per-call timeout for a mediator call at `effort`."""
+    if effort in ("medium", "high"):
+        return MEDIATOR_CALL_TIMEOUT_MEDIUM_S
+    return MEDIATOR_CALL_TIMEOUT_S
 
 RULES = """Rules:
 - Use ONLY destination, lodging and activity ids from the feasible set above, and only
@@ -166,7 +176,7 @@ def make_mediator_agent(
         model_settings=vertex_model_settings(
             effort,
             num_retries=0,
-            timeout_s=MEDIATOR_CALL_TIMEOUT_S + 5,  # our wait_for fires first
+            timeout_s=mediator_call_timeout_s(effort) + 5,  # our wait_for fires first
             max_tokens=MEDIATOR_MAX_OUTPUT_TOKENS,
         ),
         tools=[make_check_options_tool()] if with_tool else [],

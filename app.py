@@ -190,8 +190,10 @@ STOP_MESSAGES: dict[str, tuple[str, str]] = {  # stop_reason -> (kind, message)
     "max_rounds": ("partial", _NO_AGREEMENT),
     "time": ("partial", _NO_AGREEMENT),
     "error": ("error", "The agents had a problem, showing the best option found so far."),
-    "fallback": ("fallback", "The agents didn't respond in time, showing a basic "
-                             "valid plan (not negotiated)."),
+    "fallback": ("fallback", (
+        "The agents couldn't settle on a valid plan, so this is a basic valid plan "
+        "built by code (not negotiated)."
+    )),
 }
 INFEASIBLE_MESSAGE = "No trip is possible."
 EMPTY_MESSAGES = {  # no itinerary, but the group was feasible

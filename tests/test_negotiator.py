@@ -551,7 +551,7 @@ async def test_no_new_round_when_time_check_fails(monkeypatch) -> None:
 
 @sync
 async def test_mediator_timeout_ends_with_best_so_far(monkeypatch) -> None:
-    monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_S", 0.1)
+    _short_timeouts(monkeypatch)
     scores = {1: {"ana": 5, "ben": 9, "cat": 9}}
     runner = FakeRunner(scores, mediator_delay_s={2: 1.0})
     result, events = await _run(monkeypatch, runner)
@@ -658,7 +658,7 @@ async def test_stop_reason_on_every_path(monkeypatch) -> None:
     _, events = await _run(monkeypatch, FakeRunner(low, traveler_delay_s=0.2), time_budget_s=0.3)
     assert _stop_reason(events) == "time"
 
-    monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_S", 0.1)
+    _short_timeouts(monkeypatch)
     slow = FakeRunner({1: {"ana": 5, "ben": 9, "cat": 9}}, mediator_delay_s={2: 1.0})
     result, events = await _run(monkeypatch, slow)
     assert _stop_reason(events) == "time"
@@ -702,6 +702,12 @@ class _RateLimitError(Exception):
     """Stands in for litellm.RateLimitError (matched by class name / status)."""
 
     status_code = 429
+
+
+def _short_timeouts(monkeypatch, s: float = 0.1) -> None:
+    """Every mediator call times out after `s` seconds, whatever its effort."""
+    monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_S", s)
+    monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_MEDIUM_S", s)
 
 
 class ScriptedMediator(FakeRunner):
@@ -764,7 +770,7 @@ async def test_rate_limit_gives_up_after_two_retries(monkeypatch, sleeps) -> Non
 
 @sync
 async def test_timeout_retries_once_at_low_effort(monkeypatch, sleeps) -> None:
-    monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_S", 0.1)
+    _short_timeouts(monkeypatch)
     # Round 1 scores low, so round 2 runs at medium; its first call hangs.
     scores = {1: {"ana": 2, "ben": 9, "cat": 9}, 2: {"ana": 8, "ben": 8, "cat": 8}}
     runner = ScriptedMediator(scores, {2: "hang"})
@@ -778,7 +784,7 @@ async def test_timeout_retries_once_at_low_effort(monkeypatch, sleeps) -> None:
 
 @sync
 async def test_timeout_twice_in_round_one_returns_fallback(monkeypatch, sleeps) -> None:
-    monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_S", 0.1)
+    _short_timeouts(monkeypatch)
     runner = ScriptedMediator({}, {1: "hang", 2: "hang"})
     result, events = await _run(monkeypatch, runner)
     assert runner.mediator_calls == 2
@@ -804,9 +810,61 @@ def test_mediator_settings_own_retries_and_cap_output() -> None:
     from negotiator.mediator import MEDIATOR_MAX_OUTPUT_TOKENS
 
     ms = make_mediator_agent(effort="medium").model_settings
-    assert ms.max_tokens == MEDIATOR_MAX_OUTPUT_TOKENS == 8000
+    assert ms.max_tokens == MEDIATOR_MAX_OUTPUT_TOKENS == 10_000
     assert ms.extra_args["num_retries"] == 0 and ms.extra_args["max_retries"] == 0
     assert make_mediator_agent(effort="low", retry=True).name == "mediator[low,retry]"
     # Travelers keep the default retries and no output cap.
     ts = make_traveler_agent("ana").model_settings
     assert ts.max_tokens is None and "max_retries" not in ts.extra_args
+
+
+def test_mediator_timeouts_per_effort() -> None:
+    from negotiator.mediator import mediator_call_timeout_s
+
+    assert mediator_call_timeout_s("low") == 30
+    assert mediator_call_timeout_s(None) == 30
+    assert mediator_call_timeout_s("medium") == 40
+    assert mediator_call_timeout_s("high") == 40
+    assert negotiation._call_timeout_s("low") == negotiation.MEDIATOR_TIMEOUT_S == 30
+    assert negotiation._call_timeout_s("medium") == negotiation.MEDIATOR_TIMEOUT_MEDIUM_S == 40
+    # The HTTP-level timeout sits 5 s above our own wait, so ours fires first.
+    for effort, s in (("low", 30), ("medium", 40)):
+        ms = make_mediator_agent(effort=effort).model_settings
+        assert ms.extra_args["timeout"] == s + 5
+        assert ms.max_tokens == 10_000
+
+
+@sync
+async def test_final_round_hang_with_valid_option_is_not_retried(monkeypatch, sleeps) -> None:
+    _short_timeouts(monkeypatch)
+    # Rounds 1-2 give valid but low-scored options (round 2 improves, so no early
+    # stop); round 3's call (mediator call 3) hangs.
+    scores = {1: {"ana": 3, "ben": 9, "cat": 9}, 2: {"ana": 4, "ben": 9, "cat": 9}}
+    runner = ScriptedMediator(scores, {3: "hang", 4: "hang"})
+    result, events = await _run(monkeypatch, runner, max_rounds=3)
+    assert runner.mediator_calls == 3  # no retry of the hung call
+    assert sleeps == []
+    assert _stop_reason(events) == "time"
+    assert result.itinerary is not None and result.deadlock is True
+    errors = [e.payload["message"] for e in events if e.type == "error"]
+    assert len(errors) == 1 and "timed out" in errors[0] and "(1 attempt)" in errors[0]
+
+
+@sync
+async def test_final_round_hang_without_valid_option_is_retried(monkeypatch, sleeps) -> None:
+    _short_timeouts(monkeypatch)
+    # max_rounds=1: the only round is the last, but nothing valid exists yet.
+    runner = ScriptedMediator({1: {"ana": 7, "ben": 7, "cat": 7}}, {1: "hang"})
+    result, events = await _run(monkeypatch, runner, max_rounds=1)
+    assert runner.mediator_calls == 2 and sleeps == [0]
+    assert _stop_reason(events) == "agreed"
+
+
+@sync
+async def test_earlier_round_hang_is_still_retried(monkeypatch, sleeps) -> None:
+    _short_timeouts(monkeypatch)
+    scores = {1: {"ana": 3, "ben": 9, "cat": 9}, 2: {"ana": 8, "ben": 8, "cat": 8}}
+    runner = ScriptedMediator(scores, {2: "hang"})  # round 2 of 3, valid option in hand
+    result, events = await _run(monkeypatch, runner, max_rounds=3)
+    assert runner.mediator_calls == 3 and sleeps == [0]
+    assert _stop_reason(events) == "agreed"
