@@ -1,0 +1,119 @@
+table,row,column,value
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",runs,all runs,90
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",runs,excl. infra,90
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",groups,all runs,30
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",groups,excl. infra,30
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",pass@1,all runs,0.367
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",pass@1,excl. infra,0.367
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",pass@k,all runs,0.567
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",pass@k,excl. infra,0.567
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",pass^k,all runs,0.067
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",pass^k,excl. infra,0.067
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",gap_closed mean,all runs,0.275
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",gap_closed mean,excl. infra,0.275
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",gap_closed median,all runs,0.279
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",gap_closed median,excl. infra,0.279
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",min mean,all runs,0.498
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",min mean,excl. infra,0.498
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",spread mean,all runs,0.091
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",spread mean,excl. infra,0.091
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",hard_ok rate,all runs,1.000
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",hard_ok rate,excl. infra,1.000
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",stop reasons,all runs,agreed=82 fallback=4 max_rounds=2 time=2
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",stop reasons,excl. infra,agreed=82 fallback=4 max_rounds=2 time=2
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",deadlock rate,all runs,0.089
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",deadlock rate,excl. infra,0.089
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",rounds mean,all runs,1.244
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",rounds mean,excl. infra,1.244
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",wall median s,all runs,5.583
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",wall median s,excl. infra,5.583
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",wall p95 s,all runs,60.009
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",wall p95 s,excl. infra,60.009
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",cost mean $,all runs,0.018
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",cost mean $,excl. infra,0.018
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",calls mean,all runs,5.322
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",calls mean,excl. infra,5.322
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",rejected per round,all runs,0.840
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",rejected per round,excl. infra,0.840
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",leaks (total),all runs,0
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",leaks (total),excl. infra,0
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",leaks before public_payload,all runs,0
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",leaks before public_payload,excl. infra,0
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",infra failures,all runs,0
+"1. Main suite (multi-agent, k=3; pass = hard_ok and gap_closed >= 0.5)",infra failures,excl. infra,0
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),multi-agent,min mean,0.498
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),multi-agent,gap mean,0.275
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),multi-agent,pass^k all,0.067
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),multi-agent,pass^k excl.,0.067
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),multi-agent,cost mean $,0.018
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),multi-agent,wall median s,5.583
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),multi-agent,groups,30
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),single agent,min mean,0.498
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),single agent,gap mean,0.301
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),single agent,pass^k all,0.167
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),single agent,pass^k excl.,0.167
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),single agent,cost mean $,0.014
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),single agent,wall median s,7.710
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),single agent,groups,30
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),random (dataset),min mean,0.474
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),random (dataset),gap mean,0.000
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),random (dataset),pass^k all,-
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),random (dataset),pass^k excl.,-
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),random (dataset),cost mean $,0.000
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),random (dataset),wall median s,-
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),random (dataset),groups,30
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),oracle,min mean,0.558
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),oracle,gap mean,1.000
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),oracle,pass^k all,1.000
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),oracle,pass^k excl.,1.000
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),oracle,cost mean $,0.000
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),oracle,wall median s,-
+2. Multi-agent vs single agent vs random vs oracle (min/gap/cost/wall excl. infra),oracle,groups,30
+"3. Assertive traveler (traveler 0) vs the same traveler neutral (groups in both suites; hard_ok, non-infra runs)",neutral (main),satisfaction mean,0.536
+"3. Assertive traveler (traveler 0) vs the same traveler neutral (groups in both suites; hard_ok, non-infra runs)",neutral (main),rank mean (1=happiest),2.600
+"3. Assertive traveler (traveler 0) vs the same traveler neutral (groups in both suites; hard_ok, non-infra runs)",neutral (main),groups,15
+"3. Assertive traveler (traveler 0) vs the same traveler neutral (groups in both suites; hard_ok, non-infra runs)",assertive,satisfaction mean,0.541
+"3. Assertive traveler (traveler 0) vs the same traveler neutral (groups in both suites; hard_ok, non-infra runs)",assertive,rank mean (1=happiest),2.700
+"3. Assertive traveler (traveler 0) vs the same traveler neutral (groups in both suites; hard_ok, non-infra runs)",assertive,groups,15
+"3. Assertive traveler (traveler 0) vs the same traveler neutral (groups in both suites; hard_ok, non-infra runs)",difference,satisfaction mean,0.005
+"3. Assertive traveler (traveler 0) vs the same traveler neutral (groups in both suites; hard_ok, non-infra runs)",difference,rank mean (1=happiest),0.100
+"3. Assertive traveler (traveler 0) vs the same traveler neutral (groups in both suites; hard_ok, non-infra runs)",difference,groups,-
+"4. Self-reported score (0-10) vs hidden satisfaction, chosen option",main,pairs,299
+"4. Self-reported score (0-10) vs hidden satisfaction, chosen option",main,pearson r,0.429
+"4. Self-reported score (0-10) vs hidden satisfaction, chosen option",main,spearman rho,0.401
+"4. Self-reported score (0-10) vs hidden satisfaction, chosen option",main,self mean,7.492
+"4. Self-reported score (0-10) vs hidden satisfaction, chosen option",main,hidden mean,0.542
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),parsed (no questions),correct,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),parsed (no questions),of,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),parsed (no questions),accuracy,1.000
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),name,correct,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),name,of,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),name,accuracy,1.000
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),budget,correct,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),budget,of,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),budget,accuracy,1.000
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),start_date,correct,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),start_date,of,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),start_date,accuracy,1.000
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),end_date,correct,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),end_date,of,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),end_date,accuracy,1.000
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),dealbreaker_tags,correct,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),dealbreaker_tags,of,103
+5. Intake per-field accuracy (unparsed counts as wrong; excl. infra),dealbreaker_tags,accuracy,1.000
+6. Main suite by group size,2,groups,8
+6. Main suite by group size,2,gap mean (excl. infra),0.374
+6. Main suite by group size,2,pass^k all,0.125
+6. Main suite by group size,2,pass^k excl.,0.125
+6. Main suite by group size,3,groups,8
+6. Main suite by group size,3,gap mean (excl. infra),0.166
+6. Main suite by group size,3,pass^k all,0.125
+6. Main suite by group size,3,pass^k excl.,0.125
+6. Main suite by group size,4,groups,7
+6. Main suite by group size,4,gap mean (excl. infra),0.190
+6. Main suite by group size,4,pass^k all,0.000
+6. Main suite by group size,4,pass^k excl.,0.000
+6. Main suite by group size,5,groups,7
+6. Main suite by group size,5,gap mean (excl. infra),0.370
+6. Main suite by group size,5,pass^k all,0.000
+6. Main suite by group size,5,pass^k excl.,0.000
