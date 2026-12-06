@@ -1,0 +1,73 @@
+{
+  "travelers": [
+    {
+      "id": "nora",
+      "name": "Nora",
+      "budget_max_usd": 1300,
+      "available_start": "2027-04-12",
+      "available_end": "2027-04-19",
+      "must_do_tags": [
+        "food",
+        "live_music"
+      ],
+      "must_do_notes": [],
+      "dealbreaker_tags": [
+        "hiking"
+      ],
+      "dealbreaker_destination_ids": [],
+      "min_lodging_tier": null,
+      "soft_preferences": "",
+      "private_fields": [
+        "budget_max_usd",
+        "dealbreaker_tags",
+        "dealbreaker_destination_ids"
+      ]
+    },
+    {
+      "id": "ike",
+      "name": "Ike",
+      "budget_max_usd": 1000,
+      "available_start": "2027-04-13",
+      "available_end": "2027-04-19",
+      "must_do_tags": [
+        "history",
+        "museums"
+      ],
+      "must_do_notes": [],
+      "dealbreaker_tags": [],
+      "dealbreaker_destination_ids": [],
+      "min_lodging_tier": "mid",
+      "soft_preferences": "",
+      "private_fields": [
+        "budget_max_usd",
+        "dealbreaker_tags",
+        "dealbreaker_destination_ids"
+      ]
+    },
+    {
+      "id": "wen",
+      "name": "Wen",
+      "budget_max_usd": 1500,
+      "available_start": "2027-04-11",
+      "available_end": "2027-04-20",
+      "must_do_tags": [
+        "art",
+        "food"
+      ],
+      "must_do_notes": [],
+      "dealbreaker_tags": [],
+      "dealbreaker_destination_ids": [
+        "chicago"
+      ],
+      "min_lodging_tier": null,
+      "soft_preferences": "",
+      "private_fields": [
+        "budget_max_usd",
+        "dealbreaker_tags",
+        "dealbreaker_destination_ids"
+      ]
+    }
+  ],
+  "nights_min": 2,
+  "nights_max": 4
+}

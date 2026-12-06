@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from core.schemas import Activity, Catalog, FeasibleSet, Itinerary, Lodging
+from constraints.checker import lodging_share
 
 
 def activity_line(a: Activity) -> str:
@@ -48,9 +49,23 @@ def itinerary_lines(it: Itinerary, catalog: Catalog) -> list[str]:
     return lines
 
 
-def feasible_set_lines(feasible: FeasibleSet, catalog: Catalog) -> list[str]:
+def _base_costs(transport: int, lg: Lodging, nights: list[int], group_size: int) -> str:
+    """"3n $503, 4n $560": transport + lodging share per person for each nights value."""
+    return ", ".join(
+        f"{n}n ${transport + lodging_share(lg, n, group_size)}" for n in nights
+    )
+
+
+def feasible_set_lines(
+    feasible: FeasibleSet, catalog: Catalog, group_size: int | None = None
+) -> list[str]:
     """Compact table of the feasible set: each destination's dates, lodgings and
-    activities with names, prices, durations and tags. Ids only from `feasible`."""
+    activities with names, prices, durations and tags. Ids only from `feasible`.
+
+    With `group_size`, each lodging row also gives the per-person transport +
+    lodging share for every allowed nights value (activities' $/person come on
+    top). Costs only: no traveler's budget appears here.
+    """
     lines: list[str] = []
     for dest_id, fd in feasible.destinations.items():
         d = catalog.destination(dest_id)
@@ -66,13 +81,20 @@ def feasible_set_lines(feasible: FeasibleSet, catalog: Catalog) -> list[str]:
                 f"dates: earliest start {earliest.isoformat()}, latest end "
                 f"{latest_end.isoformat()}, allowed nights {', '.join(map(str, nights))}"
             )
-        lines.append("lodging id | name | tier | $/night | sleeps | tags")
+        all_nights = sorted({w.nights for w in fd.windows})
+        header = "lodging id | name | tier | $/night | sleeps | tags"
+        if group_size:
+            header += " | transport + lodging per person, by nights"
+        lines.append(header)
         for lid in fd.lodging_ids:
             lg = catalog.lodging(lid)
-            lines.append(
+            row = (
                 f"{lid} | {lg.name} | {lg.tier} | {lg.price_per_night_usd} | "
                 f"{lg.sleeps} | {', '.join(lg.tags)}"
             )
+            if group_size:
+                row += " | " + _base_costs(d.transport_rt_usd, lg, all_nights, group_size)
+            lines.append(row)
         lines.append("activity id | name | duration | $/person | tags")
         for aid in fd.activity_ids:
             a = catalog.activity(aid)
