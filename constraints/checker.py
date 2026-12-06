@@ -31,6 +31,11 @@ def _lodging_share(lodging: Lodging, nights: int, group_size: int) -> int:
     return _ceil_div(lodging.price_per_night_usd * nights * rooms, group_size)
 
 
+def lodging_share(lodging: Lodging, nights: int, group_size: int) -> int:
+    """Per-person share of `lodging` for `nights`, as check_itinerary computes it."""
+    return _lodging_share(lodging, nights, group_size)
+
+
 def _breakdown(transport: int, lodging_share: int, activities: int) -> CostBreakdown:
     return CostBreakdown(
         transport=transport,

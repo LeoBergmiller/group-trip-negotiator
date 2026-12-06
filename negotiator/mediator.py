@@ -16,6 +16,12 @@ from negotiator.vertex import mediator_model_name, vertex_model, vertex_model_se
 Rejected = Sequence[tuple[Itinerary, Sequence[Violation]]]
 Pair = tuple[str, str]  # (destination_id, lodging_id)
 
+# Per-call limits. Retries are done by negotiation._propose, never inside LiteLLM, so
+# a 429 or a hang is visible and bounded. Medium effort has used ~5.3k output tokens
+# (thinking included); a call past this cap fails fast instead of running on.
+MEDIATOR_CALL_TIMEOUT_S = 30
+MEDIATOR_MAX_OUTPUT_TOKENS = 8000
+
 RULES = """Rules:
 - Use ONLY destination, lodging and activity ids from the feasible set above, and only
   the activities and lodgings listed under the chosen destination.
@@ -111,9 +117,13 @@ def mediator_instructions(
             "satisfies everyone's hard constraints (budgets, dates, hard noes) per item. "
             "Total cost still matters: prefer cheaper lodging when someone says an "
             "option is too expensive.",
+            "Each person's total = the lodging row's 'transport + lodging per person' "
+            "for the chosen nights + the $/person of every activity in the plan. When "
+            "an option was rejected for budget, lower that total: fewer nights, a "
+            "cheaper lodging or cheaper activities.",
             "",
             "# Feasible set",
-            *feasible_set_lines(ctx.feasible, ctx.catalog),
+            *feasible_set_lines(ctx.feasible, ctx.catalog, len(ctx.group.travelers)),
             "# Travelers (public profiles)",
             *_traveler_lines(ctx),
             "",
@@ -135,11 +145,13 @@ def make_mediator_agent(
     do_not_propose: Sequence[Pair] = (),
     effort: str | None = None,
     with_tool: bool = True,
+    retry: bool = False,
 ) -> Agent[NegotiationContext]:
     """`rejected`: last round's options the checker dropped, with their violations.
     `do_not_propose`: every destination + lodging pair rejected so far.
     `effort`: low/medium/high reasoning (None = provider default).
     `with_tool`: give the mediator check_options (cap the run with max_turns).
+    `retry`: this is a retry of a failed call; only changes the name ("mediator[low,retry]").
     """
 
     def instructions(
@@ -148,10 +160,15 @@ def make_mediator_agent(
         return mediator_instructions(wrapper.context, rejected, do_not_propose, with_tool)
 
     return Agent[NegotiationContext](
-        name=f"mediator[{effort or 'default'}]",
+        name=f"mediator[{effort or 'default'}{',retry' if retry else ''}]",
         instructions=instructions,
         model=vertex_model(mediator_model_name()),
-        model_settings=vertex_model_settings(effort),
+        model_settings=vertex_model_settings(
+            effort,
+            num_retries=0,
+            timeout_s=MEDIATOR_CALL_TIMEOUT_S + 5,  # our wait_for fires first
+            max_tokens=MEDIATOR_MAX_OUTPUT_TOKENS,
+        ),
         tools=[make_check_options_tool()] if with_tool else [],
         output_type=Proposal,
     )

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from agents import Runner
+from agents.exceptions import ModelBehaviorError
 
 from constraints import checker
 from core.schemas import (
@@ -25,15 +26,18 @@ from core.schemas import (
     Violation,
 )
 from core.state import EmitFn, NegotiationContext
+from negotiator.fallback import fallback_itinerary
 from negotiator.fanout import evaluate
-from negotiator.mediator import Pair, make_mediator_agent
+from negotiator.mediator import MEDIATOR_CALL_TIMEOUT_S, Pair, make_mediator_agent
 from negotiator.privacy import generic_reason
 from negotiator.reasoning import choose_effort
 
 logger = logging.getLogger(__name__)
 
 ACCEPT_MIN_SCORE = 6
-MEDIATOR_TIMEOUT_S = 60
+MEDIATOR_TIMEOUT_S = MEDIATOR_CALL_TIMEOUT_S  # per call (30 s); a hang costs one call
+# Waits before the 1st and 2nd retry after a rate limit (429).
+RATE_LIMIT_BACKOFF_S = (3, 8)
 # One check_options call, one optional re-check, the answer, and one spare turn.
 MEDIATOR_MAX_TURNS = 4
 # Rejections that say the destination + lodging pair itself is the problem.
@@ -41,8 +45,15 @@ _PAIR_KINDS = {"budget", "dealbreaker", "catalog"}
 
 MediatorEffort = Literal["dynamic", "low", "medium", "high"]
 # Why the loop stopped; goes in the final event payload as "stop_reason".
-# "error" (the mediator failed twice) is not in the original list; see negotiate().
-StopReason = Literal["agreed", "no_improvement", "max_rounds", "time", "infeasible", "error"]
+# "error" (the mediator failed after its retries) and "fallback" (no round gave a
+# valid option, so a code-built plan is returned) are not in the original list.
+StopReason = Literal[
+    "agreed", "no_improvement", "max_rounds", "time", "infeasible", "error", "fallback"
+]
+FALLBACK_NOTE = (
+    "Not negotiated: no round produced a valid option, so this plan was built by code "
+    "from the feasible set. The travelers' agents did not score it."
+)
 Rejected = list[tuple[Itinerary, list[Violation]]]
 
 
@@ -69,23 +80,59 @@ async def _emit(ctx: NegotiationContext, type_: str, payload: dict[str, Any]) ->
     )
 
 
+_sleep = asyncio.sleep  # patched in tests
+
+
+def _is_rate_limit(e: BaseException) -> bool:
+    """A 429 from LiteLLM / Vertex, possibly wrapped by the Agents SDK."""
+    seen: BaseException | None = e
+    while seen is not None:
+        if type(seen).__name__ == "RateLimitError" or getattr(seen, "status_code", None) == 429:
+            return True
+        if "RESOURCE_EXHAUSTED" in str(seen):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
+
+def _is_timeout(e: BaseException) -> bool:
+    return isinstance(e, TimeoutError) or type(e).__name__ in ("Timeout", "APITimeoutError")
+
+
 async def _propose(
     ctx: NegotiationContext,
     rejected: Rejected,
     do_not_propose: list[Pair],
     effort: str,
     with_tool: bool,
+    deadline: float = float("inf"),
 ) -> Proposal | None:
-    """One mediator call with one retry. None (after an "error" event) if both fail.
+    """One mediator call, with retries we control (LiteLLM's own are off):
 
-    Raises _MediatorTimeout (after an "error" event) if a call exceeds
-    MEDIATOR_TIMEOUT_S: the run then ends with the best option so far.
+    - rate limit (429): wait RATE_LIMIT_BACKOFF_S[0], retry; then [1], retry;
+    - timeout (MEDIATOR_TIMEOUT_S per call): retry once at "low" effort;
+    - any other failure (bad output, model error): retry once.
+    No retry starts after `deadline` (a time.perf_counter() value).
+
+    Every attempt goes into ctx.usage: "mediator[low]", "mediator[low,retry]", and
+    failed calls with 0 tokens. Each failure is logged with its exception class and
+    whether any tokens came back, so a 429 can be told from a hang.
+
+    Returns None (after an "error" event) if it gives up on a non-timeout failure;
+    raises _MediatorTimeout (after an "error" event) if the last failure was a timeout.
     """
-    for attempt in (1, 2):
+    backoffs = list(RATE_LIMIT_BACKOFF_S)
+    timeout_retried = other_retried = False
+    attempt = 0
+    while True:
+        attempt += 1
         agent = make_mediator_agent(
-            rejected, do_not_propose=do_not_propose, effort=effort, with_tool=with_tool
+            rejected, do_not_propose=do_not_propose, effort=effort,
+            with_tool=with_tool, retry=attempt > 1,
         )
         start = time.perf_counter()
+        error: BaseException
+        tokens_back = False
         try:
             result = await asyncio.wait_for(
                 Runner.run(
@@ -96,48 +143,67 @@ async def _propose(
                 ),
                 timeout=MEDIATOR_TIMEOUT_S,
             )
-        except TimeoutError:
-            logger.warning("mediator timed out after %ds", MEDIATOR_TIMEOUT_S)
-            # Record the call so call counts are honest; its tokens are never reported.
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001  (TimeoutError included)
+            # ModelBehaviorError: the model did answer, but not with valid output.
+            error, tokens_back = e, isinstance(e, ModelBehaviorError)
             ctx.usage.append(
                 Usage(
-                    agent="mediator[timeout]",
-                    input_tokens=0,
-                    output_tokens=0,
+                    agent=agent.name, input_tokens=0, output_tokens=0,
                     latency_ms=round((time.perf_counter() - start) * 1000),
                 )
             )
-            await _emit(
-                ctx,
-                "error",
-                {"message": f"Mediator timed out after {MEDIATOR_TIMEOUT_S} s."},
+        else:
+            usage = result.context_wrapper.usage
+            ctx.usage.append(
+                Usage(
+                    agent=agent.name,  # e.g. "mediator[low]"
+                    input_tokens=usage.input_tokens,
+                    output_tokens=usage.output_tokens,
+                    latency_ms=round((time.perf_counter() - start) * 1000),
+                )
             )
-            raise _MediatorTimeout from None
-        except Exception as e:
-            logger.warning("mediator attempt %d failed: %r", attempt, e)
-            last = e
-            continue
-        usage = result.context_wrapper.usage
-        ctx.usage.append(
-            Usage(
-                agent=agent.name,  # e.g. "mediator[low]"
-                input_tokens=usage.input_tokens,
-                output_tokens=usage.output_tokens,
-                latency_ms=round((time.perf_counter() - start) * 1000),
-            )
+            try:
+                proposal = result.final_output_as(Proposal, raise_if_incorrect_type=True)
+            except Exception as e:  # noqa: BLE001
+                error, tokens_back = e, usage.output_tokens > 0
+            else:
+                # The LLM's round number is not trusted.
+                return proposal.model_copy(update={"round": ctx.round})
+
+        kind = (
+            "rate_limit" if _is_rate_limit(error)
+            else "timeout" if _is_timeout(error)
+            else "other"
         )
-        try:
-            proposal = result.final_output_as(Proposal, raise_if_incorrect_type=True)
-        except Exception as e:
-            logger.warning("mediator attempt %d bad output: %r", attempt, e)
-            last = e
+        logger.warning(
+            "mediator attempt %d (%s) failed after %.1fs: %s (%s), tokens back: %s",
+            attempt, agent.name, time.perf_counter() - start, type(error).__name__,
+            kind, "yes" if tokens_back else "no",
+        )
+        wait: float | None = None
+        if kind == "rate_limit" and backoffs:
+            wait = backoffs.pop(0)
+        elif kind == "timeout" and not timeout_retried:
+            timeout_retried, wait, effort = True, 0, "low"
+        elif kind == "other" and not other_retried:
+            other_retried, wait = True, 0
+        if wait is not None and time.perf_counter() + wait < deadline:
+            await _sleep(wait)
             continue
-        # The LLM's round number is not trusted.
-        return proposal.model_copy(update={"round": ctx.round})
-    await _emit(
-        ctx, "error", {"message": f"Mediator failed twice: {type(last).__name__}."}
-    )
-    return None
+
+        what = (
+            f"timed out after {MEDIATOR_TIMEOUT_S} s" if kind == "timeout"
+            else f"failed: {type(error).__name__}"
+        )
+        await _emit(
+            ctx, "error",
+            {"message": f"Mediator {what} ({attempt} attempt{'s' if attempt > 1 else ''})."},
+        )
+        if kind == "timeout":
+            raise _MediatorTimeout from None
+        return None
 
 
 def _option_scores(n_options: int, verdicts: list[TravelerVerdict]) -> list[list[int]]:
@@ -218,9 +284,11 @@ async def negotiate(
     round's best min score is not higher than the previous round's, it stops early.
     Whenever it stops without agreement (time, max_rounds, no improvement, mediator
     timeout or failure) it returns the best checked option so far with
-    deadlock=True. The final event carries "stop_reason": agreed | no_improvement |
-    max_rounds | time (budget or mediator timeout) | infeasible | error (mediator
-    failed twice). Must never put another traveler's private
+    deadlock=True. If no round produced a checker-valid option at all, it returns a
+    code-built plan (negotiator.fallback, no model calls) with stop_reason
+    "fallback", negotiated=False and a fallback_note. The final event carries
+    "stop_reason": agreed | no_improvement | max_rounds | time (budget or mediator
+    timeout) | infeasible | error (mediator failed after retries) | fallback. Must never put another traveler's private
     fields in any prompt or event: build every profile view with
     core.state.visible_profile. Every model call's tokens and latency go into
     `usage`.
@@ -245,15 +313,17 @@ async def negotiate(
         emit=emit,
     )
 
-    def result(best: _Best | None, deadlock: bool) -> NegotiationResult:
+    def result(
+        itinerary: Itinerary | None, verdicts: list[TravelerVerdict], deadlock: bool
+    ) -> NegotiationResult:
         return NegotiationResult(
-            itinerary=best.itinerary if best else None,
+            itinerary=itinerary,
             check=(
-                checker.check_itinerary(best.itinerary, group, catalog) if best else None
+                checker.check_itinerary(itinerary, group, catalog) if itinerary else None
             ),
             rounds=ctx.round,
             deadlock=deadlock,
-            verdicts=best.verdicts if best else [],
+            verdicts=verdicts,
             usage=ctx.usage,
             wall_ms=round((time.perf_counter() - start) * 1000),
         )
@@ -267,7 +337,7 @@ async def negotiate(
                 "message": "No trip satisfies everyone's hard constraints.",
             },
         )
-        final = result(None, deadlock=False)
+        final = result(None, [], deadlock=False)
         await _emit(
             ctx,
             "final",
@@ -285,6 +355,7 @@ async def negotiate(
     stop_reason: StopReason = "max_rounds"
     prev_round_best: int | None = None  # best min score of the previous round
     prev_round_s = 0.0
+    unscored: Itinerary | None = None  # first valid option, in case none gets scored
     for r in range(1, max_rounds + 1):
         elapsed = time.perf_counter() - start
         if elapsed + prev_round_s >= time_budget_s:
@@ -304,7 +375,10 @@ async def negotiate(
         await _emit(ctx, "round_start", {"round": r, "effort": effort})
 
         try:
-            proposal = await _propose(ctx, rejected, do_not_propose, effort, mediator_tool)
+            proposal = await _propose(
+                ctx, rejected, do_not_propose, effort, mediator_tool,
+                deadline=start + time_budget_s,
+            )
         except _MediatorTimeout:
             stop_reason = "time"
             break
@@ -346,6 +420,8 @@ async def negotiate(
         ctx.critic_reports.append(report)
         await _emit(ctx, "critic", report.model_dump(mode="json"))
 
+        if valid and unscored is None:
+            unscored = valid[0]
         if valid:
             scored = Proposal(round=r, options=valid)
             ctx.proposals.append(scored)
@@ -370,7 +446,19 @@ async def negotiate(
             break
         prev_round_best = round_best
 
-    final = result(best, deadlock=stop_reason != "agreed")
+    extra: dict[str, Any] = {}
+    if best is not None:
+        final = result(best.itinerary, best.verdicts, deadlock=stop_reason != "agreed")
+    elif unscored is not None:
+        # Valid options existed but no traveler verdict came back: show the first.
+        final = result(unscored, [], deadlock=True)
+    else:
+        plan = fallback_itinerary(group, catalog, ctx.feasible)
+        if plan is not None:
+            logger.warning("no valid option after %s; returning the fallback plan", stop_reason)
+            stop_reason = "fallback"
+            extra = {"negotiated": False, "fallback_note": FALLBACK_NOTE}
+        final = result(plan, [], deadlock=True)
     logger.info(
         "negotiation done: rounds=%d stop=%s deadlock=%s min_score=%s picked_round=%s",
         ctx.round,
@@ -380,7 +468,8 @@ async def negotiate(
         best.round if best else None,
     )
     await _emit(
-        ctx, "final", final.model_dump(mode="json") | {"stop_reason": stop_reason}
+        ctx, "final",
+        final.model_dump(mode="json") | {"stop_reason": stop_reason} | extra,
     )
     return final
 

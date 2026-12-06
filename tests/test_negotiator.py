@@ -521,11 +521,13 @@ async def test_all_rejected_round_critic_revises_and_bans_pair(monkeypatch) -> N
     result, events = await _run(monkeypatch, runner, max_rounds=3)
     critics = [CriticReport.model_validate(e.payload) for e in events if e.type == "critic"]
     assert [c.verdict for c in critics] == ["revise", "revise"]
-    assert result.itinerary is None and result.deadlock is True
     # Effort: low in round 1, medium after everything was rejected. Round 2 is no
-    # better than round 1 (nothing scored), so it stops early.
+    # better than round 1 (nothing scored), so it stops early. No round produced a
+    # valid option, so the result is the code-built fallback plan.
     assert [u.agent for u in result.usage] == ["mediator[low]", "mediator[medium]"]
-    assert events[-1].payload["stop_reason"] == "no_improvement"
+    assert result.deadlock is True and result.verdicts == []
+    assert result.itinerary is not None and "not negotiated" in result.itinerary.rationale
+    assert events[-1].payload["stop_reason"] == "fallback"
 
 
 @sync
@@ -660,11 +662,12 @@ async def test_stop_reason_on_every_path(monkeypatch) -> None:
     slow = FakeRunner({1: {"ana": 5, "ben": 9, "cat": 9}}, mediator_delay_s={2: 1.0})
     result, events = await _run(monkeypatch, slow)
     assert _stop_reason(events) == "time"
-    # The timed-out call is counted, with latency and zero tokens.
-    timeout = [u for u in result.usage if u.agent == "mediator[timeout]"]
-    assert len(timeout) == 1
-    assert timeout[0].latency_ms >= 100 and timeout[0].input_tokens == 0
-    assert timeout[0].output_tokens == 0
+    # Round 2 timed out, was retried once at low effort, and timed out again. Both
+    # calls are counted, with latency and zero tokens.
+    timed_out = [u for u in result.usage if u.agent in ("mediator[low]", "mediator[low,retry]")
+                 and u.output_tokens == 0]
+    assert [u.agent for u in timed_out] == ["mediator[low]", "mediator[low,retry]"]
+    assert all(u.latency_ms >= 100 and u.input_tokens == 0 for u in timed_out)
 
     class Broken(FakeRunner):
         async def run(self, agent, input, context=None, **kw):  # noqa: A002
@@ -672,10 +675,138 @@ async def test_stop_reason_on_every_path(monkeypatch) -> None:
                 raise RuntimeError("model down")
             return await super().run(agent, input, context=context, **kw)
 
-    _, events = await _run(monkeypatch, Broken({}))
-    assert _stop_reason(events) == "error"
+    # Broken from round 1: nothing valid ever came back, so the fallback plan.
+    result, events = await _run(monkeypatch, Broken({}))
+    assert _stop_reason(events) == "fallback" and result.itinerary is not None
+
+    class BrokenLater(FakeRunner):
+        async def run(self, agent, input, context=None, **kw):  # noqa: A002
+            if agent.name.startswith("mediator") and context.round >= 2:
+                raise RuntimeError("model down")
+            return await super().run(agent, input, context=context, **kw)
+
+    # Broken from round 2: round 1's best option, stop_reason "error".
+    result, events = await _run(monkeypatch, BrokenLater({1: {"ana": 5, "ben": 9, "cat": 9}}))
+    assert _stop_reason(events) == "error" and result.itinerary == _montreal()
 
     empty = FeasibleSet(destinations={}, binding_constraint="Dates: no overlap")
     monkeypatch.setattr(checker, "feasible_set", lambda group, catalog: empty)
     _, events = await _run(monkeypatch, FakeRunner({}))
     assert _stop_reason(events) == "infeasible"
+
+
+# ------------------------------------------------------- v4: reliability
+
+
+class _RateLimitError(Exception):
+    """Stands in for litellm.RateLimitError (matched by class name / status)."""
+
+    status_code = 429
+
+
+class ScriptedMediator(FakeRunner):
+    """Mediator call n (1-based, across the run) does `script[n]`: "429", "hang",
+    "boom", or anything else = answer normally."""
+
+    def __init__(self, scores, script: dict[int, str], **kw):
+        super().__init__(scores, **kw)
+        self.script = script
+        self.mediator_calls = 0
+
+    async def run(self, agent, input, context=None, **kw):  # noqa: A002
+        if agent.name.startswith("mediator"):
+            self.mediator_calls += 1
+            step = self.script.get(self.mediator_calls)
+            if step == "429":
+                raise _RateLimitError("RESOURCE_EXHAUSTED")
+            if step == "hang":
+                await asyncio.sleep(10)
+            if step == "boom":
+                raise RuntimeError("model down")
+        return await super().run(agent, input, context=context, **kw)
+
+
+@pytest.fixture
+def sleeps(monkeypatch) -> list[float]:
+    waited: list[float] = []
+
+    async def fake_sleep(s: float) -> None:
+        waited.append(s)
+
+    monkeypatch.setattr(negotiation, "_sleep", fake_sleep)
+    return waited
+
+
+def _mediator_usage(result) -> list[str]:
+    return [u.agent for u in result.usage if u.agent.startswith("mediator")]
+
+
+@sync
+async def test_rate_limit_retries_with_backoff(monkeypatch, sleeps) -> None:
+    runner = ScriptedMediator({1: {"ana": 7, "ben": 7, "cat": 7}}, {1: "429", 2: "429"})
+    result, events = await _run(monkeypatch, runner)
+    assert sleeps == [3, 8]
+    assert _mediator_usage(result) == ["mediator[low]", "mediator[low,retry]", "mediator[low,retry]"]
+    assert [u.output_tokens for u in result.usage[:2]] == [0, 0]  # failed attempts counted
+    assert _stop_reason(events) == "agreed" and result.itinerary == _montreal()
+    assert not any(e.type == "error" for e in events)  # recovered: nothing to show
+
+
+@sync
+async def test_rate_limit_gives_up_after_two_retries(monkeypatch, sleeps) -> None:
+    runner = ScriptedMediator({}, {1: "429", 2: "429", 3: "429"})
+    result, events = await _run(monkeypatch, runner)
+    assert sleeps == [3, 8] and runner.mediator_calls == 3
+    errors = [e.payload["message"] for e in events if e.type == "error"]
+    assert errors == ["Mediator failed: _RateLimitError (3 attempts)."]
+    assert _stop_reason(events) == "fallback"  # round 1 gave nothing
+
+
+@sync
+async def test_timeout_retries_once_at_low_effort(monkeypatch, sleeps) -> None:
+    monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_S", 0.1)
+    # Round 1 scores low, so round 2 runs at medium; its first call hangs.
+    scores = {1: {"ana": 2, "ben": 9, "cat": 9}, 2: {"ana": 8, "ben": 8, "cat": 8}}
+    runner = ScriptedMediator(scores, {2: "hang"})
+    result, events = await _run(monkeypatch, runner)
+    assert _mediator_usage(result) == ["mediator[low]", "mediator[medium]", "mediator[low,retry]"]
+    hung = [u for u in result.usage if u.agent == "mediator[medium]"][0]
+    assert hung.output_tokens == 0 and hung.latency_ms >= 100
+    assert sleeps == [0]
+    assert _stop_reason(events) == "agreed"
+
+
+@sync
+async def test_timeout_twice_in_round_one_returns_fallback(monkeypatch, sleeps) -> None:
+    monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_S", 0.1)
+    runner = ScriptedMediator({}, {1: "hang", 2: "hang"})
+    result, events = await _run(monkeypatch, runner)
+    assert runner.mediator_calls == 2
+    final = events[-1].payload
+    assert final["stop_reason"] == "fallback" and final["negotiated"] is False
+    assert "Not negotiated" in final["fallback_note"]
+    assert final["itinerary"] is not None and final["verdicts"] == []
+    assert result.deadlock is True
+    assert any(e.type == "error" and "timed out" in e.payload["message"] for e in events)
+    # The fallback itself makes no model calls: only the two mediator attempts ran.
+    assert [u.agent for u in result.usage] == ["mediator[low]", "mediator[low,retry]"]
+
+
+@sync
+async def test_no_retry_past_the_deadline(monkeypatch, sleeps) -> None:
+    runner = ScriptedMediator({}, {1: "429", 2: "429"})
+    result, events = await _run(monkeypatch, runner, time_budget_s=2)  # 3 s backoff won't fit
+    assert sleeps == [] and runner.mediator_calls == 1
+    assert _stop_reason(events) == "fallback"
+
+
+def test_mediator_settings_own_retries_and_cap_output() -> None:
+    from negotiator.mediator import MEDIATOR_MAX_OUTPUT_TOKENS
+
+    ms = make_mediator_agent(effort="medium").model_settings
+    assert ms.max_tokens == MEDIATOR_MAX_OUTPUT_TOKENS == 8000
+    assert ms.extra_args["num_retries"] == 0 and ms.extra_args["max_retries"] == 0
+    assert make_mediator_agent(effort="low", retry=True).name == "mediator[low,retry]"
+    # Travelers keep the default retries and no output cap.
+    ts = make_traveler_agent("ana").model_settings
+    assert ts.max_tokens is None and "max_retries" not in ts.extra_args

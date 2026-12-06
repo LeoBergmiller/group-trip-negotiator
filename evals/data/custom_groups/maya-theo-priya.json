@@ -1,0 +1,73 @@
+{
+  "travelers": [
+    {
+      "id": "maya",
+      "name": "Maya",
+      "budget_max_usd": 1200,
+      "available_start": "2027-04-14",
+      "available_end": "2027-04-20",
+      "must_do_tags": [
+        "beach",
+        "relaxation"
+      ],
+      "must_do_notes": [],
+      "dealbreaker_tags": [
+        "nightlife"
+      ],
+      "dealbreaker_destination_ids": [],
+      "min_lodging_tier": null,
+      "soft_preferences": "",
+      "private_fields": [
+        "budget_max_usd",
+        "dealbreaker_tags",
+        "dealbreaker_destination_ids"
+      ]
+    },
+    {
+      "id": "theo",
+      "name": "Theo",
+      "budget_max_usd": 900,
+      "available_start": "2027-04-13",
+      "available_end": "2027-04-19",
+      "must_do_tags": [
+        "museums",
+        "history"
+      ],
+      "must_do_notes": [],
+      "dealbreaker_tags": [],
+      "dealbreaker_destination_ids": [],
+      "min_lodging_tier": "mid",
+      "soft_preferences": "",
+      "private_fields": [
+        "budget_max_usd",
+        "dealbreaker_tags",
+        "dealbreaker_destination_ids"
+      ]
+    },
+    {
+      "id": "priya",
+      "name": "Priya",
+      "budget_max_usd": 1000,
+      "available_start": "2027-04-15",
+      "available_end": "2027-04-21",
+      "must_do_tags": [
+        "hiking",
+        "nature"
+      ],
+      "must_do_notes": [
+        "at least one good hike"
+      ],
+      "dealbreaker_tags": [],
+      "dealbreaker_destination_ids": [],
+      "min_lodging_tier": null,
+      "soft_preferences": "Not a shopping trip.",
+      "private_fields": [
+        "budget_max_usd",
+        "dealbreaker_tags",
+        "dealbreaker_destination_ids"
+      ]
+    }
+  ],
+  "nights_min": 2,
+  "nights_max": 4
+}
