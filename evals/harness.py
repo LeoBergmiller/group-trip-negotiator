@@ -277,8 +277,17 @@ def assertive_group(row: Row, catalog: Catalog) -> GroupRequest:
 # ------------------------------------------------------------- result files
 
 
-def results_path(suite: str, out_dir: Path = RESULTS) -> Path:
-    return out_dir / f"{suite}.jsonl"
+def results_path(suite: str, out_dir: Path = RESULTS, tag: str | None = None) -> Path:
+    """evals/results/<suite>.jsonl, or <suite>_<tag>.jsonl for a tagged variant."""
+    return out_dir / (f"{suite}_{tag}.jsonl" if tag else f"{suite}.jsonl")
+
+
+def _tag_arg(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", value):
+        raise argparse.ArgumentTypeError(
+            f"bad tag {value!r}: use letters, digits, _ or -"
+        )
+    return value
 
 
 def load_results(path: Path) -> list[dict[str, Any]]:
@@ -671,13 +680,14 @@ async def run_suite(
     concurrency: int,
     out_dir: Path,
     today: date,
+    tag: str | None = None,
 ) -> int:
     from core.settings import configure_tracing
 
     configure_tracing()
     catalog = load_catalog()
     rows = suite_rows(suite, load_dataset(), n_groups)
-    path = results_path(suite, out_dir)
+    path = results_path(suite, out_dir, tag)
     done = done_keys(path)
     jobs = plan_jobs(suite, rows, k, done, catalog, today)
     logger.info(
@@ -864,6 +874,18 @@ def _ranks(xs: list[float]) -> list[float]:
     return ranks
 
 
+def _self_pairs(records: list[dict[str, Any]]) -> tuple[list[float], list[float]]:
+    """(self-score 0-10, hidden satisfaction) per traveler on the chosen option, for
+    hard_ok runs."""
+    xs, ys = [], []
+    for r in records:
+        for tid, score in (r.get("self_scores") or {}).items():
+            if tid in r["per_traveler"] and r["hard_ok"]:
+                xs.append(float(score))
+                ys.append(r["per_traveler"][tid])
+    return xs, ys
+
+
 def summarize(out_dir: Path = RESULTS, dataset: Path = DATASET) -> Report:
     res = {s: load_results(results_path(s, out_dir)) for s in SUITES}
     rows = {r["seed"]: r for r in load_dataset(dataset)} if dataset.exists() else {}
@@ -979,12 +1001,7 @@ def summarize(out_dir: Path = RESULTS, dataset: Path = DATASET) -> Report:
     )
 
     # 4. Self-report vs hidden truth (multi-agent runs)
-    xs, ys = [], []
-    for r in _clean(main):
-        for tid, score in (r.get("self_scores") or {}).items():
-            if tid in r["per_traveler"] and r["hard_ok"]:
-                xs.append(float(score))
-                ys.append(r["per_traveler"][tid])
+    xs, ys = _self_pairs(_clean(main))
     spearman = _pearson(_ranks(xs), _ranks(ys)) if xs else math.nan
     rep.table(
         "4. Self-reported score (0-10) vs hidden satisfaction, chosen option",
@@ -1046,6 +1063,113 @@ def summarize(out_dir: Path = RESULTS, dataset: Path = DATASET) -> Report:
     return rep
 
 
+# ----------------------------------------------------------------- compare
+
+SAME_GAP = 0.02  # per-group mean gap differences below this count as "same"
+
+
+def _stem_path(stem: str, out_dir: Path) -> Path:
+    p = Path(stem)
+    return p if p.suffix == ".jsonl" else out_dir / f"{stem}.jsonl"
+
+
+def compare_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Main-suite metrics for one variant; everything but the run counts excludes
+    infra failures."""
+    c = _clean(records)
+    pa = pass_at(c)
+    xs, ys = _self_pairs(c)
+    return {
+        "runs": len(records),
+        "infra failures": len(records) - len(c),
+        "groups": pa["groups"],
+        "gap_closed mean": _mean(r["gap_closed"] for r in c),
+        "gap_closed median": _median(
+            r["gap_closed"] for r in c if r["gap_closed"] is not None
+        ),
+        "pass@1": pa["pass@1"],
+        "pass@k": pa["pass@k"],
+        "pass^k": pa["pass^k"],
+        "min mean": _mean(r["min"] for r in c),
+        "rounds mean": _mean(r["rounds"] for r in c),
+        "agreed in round 1": _mean(
+            float(r["stop_reason"] == "agreed" and r["rounds"] == 1) for r in c
+        ),
+        "deadlock rate": _mean(
+            float(r["deadlock"]) for r in c if r.get("deadlock") is not None
+        ),
+        "self-score mean": _mean(xs),
+        "self vs hidden r": _pearson(xs, ys),
+        "wall median s": _median(r["wall_s"] for r in c),
+        "wall p95 s": _p95(r["wall_s"] for r in c),
+        "cost mean $": _mean(r["cost_usd"] for r in c),
+    }
+
+
+def paired_gap(
+    a: list[dict[str, Any]], b: list[dict[str, Any]]
+) -> dict[str, float | int]:
+    """Per-group mean gap_closed, B minus A, over groups with a gap in both (infra
+    failures excluded). better/same/worse use a SAME_GAP threshold."""
+
+    def per_group(records: list[dict[str, Any]]) -> dict[int, float]:
+        g: dict[int, list[float]] = defaultdict(list)
+        for r in _clean(records):
+            if r["gap_closed"] is not None:
+                g[r["seed"]].append(r["gap_closed"])
+        return {s: statistics.mean(v) for s, v in g.items()}
+
+    ga, gb = per_group(a), per_group(b)
+    diffs = [gb[s] - ga[s] for s in sorted(set(ga) & set(gb))]
+    n = len(diffs)
+    return {
+        "groups": n,
+        "better": sum(d >= SAME_GAP for d in diffs),
+        "same": sum(abs(d) < SAME_GAP for d in diffs),
+        "worse": sum(d <= -SAME_GAP for d in diffs),
+        "mean diff": statistics.mean(diffs) if diffs else math.nan,
+        "std err": statistics.stdev(diffs) / math.sqrt(n) if n >= 2 else math.nan,
+    }
+
+
+def compare(
+    a: list[dict[str, Any]], b: list[dict[str, Any]], name_a: str, name_b: str
+) -> Report:
+    rep = Report()
+    ma, mb = compare_metrics(a), compare_metrics(b)
+    rows = []
+    for k in ma:
+        va, vb = ma[k], mb[k]
+        diff = (
+            vb - va
+            if isinstance(va, int | float) and isinstance(vb, int | float)
+            else None
+        )
+        rows.append([k, va, vb, diff])
+    rep.table(
+        f"Main suite: {name_a} vs {name_b} (excl. infra failures)",
+        ["metric", name_a, name_b, f"{name_b} - {name_a}"],
+        rows,
+    )
+    p = paired_gap(a, b)
+    rep.table(
+        f"Paired per-group mean gap_closed ({name_b} - {name_a}; same = |diff| < "
+        f"{SAME_GAP})",
+        ["groups", "better", "same", "worse", "mean diff", "std err"],
+        [
+            [
+                p["groups"],
+                p["better"],
+                p["same"],
+                p["worse"],
+                p["mean diff"],
+                p["std err"],
+            ]
+        ],
+    )
+    return rep
+
+
 def write_csv(rep: Report, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as f:
@@ -1074,6 +1198,12 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--concurrency", type=int, default=2)
     r.add_argument("--out-dir", type=Path, default=RESULTS)
     r.add_argument(
+        "--tag",
+        type=_tag_arg,
+        default=None,
+        help="variant name: write evals/results/<suite>_<tag>.jsonl",
+    )
+    r.add_argument(
         "--today",
         type=date.fromisoformat,
         default=GOLD_TODAY,
@@ -1081,15 +1211,37 @@ def main(argv: list[str] | None = None) -> int:
     )
     s = sub.add_parser("summarize", help="print the tables, write summary.csv")
     s.add_argument("--out-dir", type=Path, default=RESULTS)
+    s.add_argument(
+        "--compare",
+        nargs=2,
+        metavar=("A", "B"),
+        help="compare two main-suite result files by stem, e.g. main main_v2",
+    )
     args = p.parse_args(argv)
 
     if args.cmd == "run":
         k = args.k if args.k is not None else {"assertive": 2}.get(args.suite, 3)
         return asyncio.run(
             run_suite(
-                args.suite, k, args.groups, args.concurrency, args.out_dir, args.today
+                args.suite,
+                k,
+                args.groups,
+                args.concurrency,
+                args.out_dir,
+                args.today,
+                args.tag,
             )
         )
+    if args.compare:
+        a, b = args.compare
+        rep = compare(
+            load_results(_stem_path(a, args.out_dir)),
+            load_results(_stem_path(b, args.out_dir)),
+            a,
+            b,
+        )
+        logger.info("\n".join(rep.lines))
+        return 0
     rep = summarize(args.out_dir)
     logger.info("\n".join(rep.lines))
     write_csv(rep, args.out_dir / "summary.csv")

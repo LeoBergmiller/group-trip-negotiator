@@ -97,7 +97,8 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
 | Generator / Critic | `negotiator/mediator.py`, `constraints/checker.py`, `negotiator/negotiation.py` | The mediator generates options. The deterministic checker critiques every one, and a "critic" event reports pass or revise with privacy-safe reasons. Rejected options are fed back as "do not propose again". |
 | Dynamic reasoning effort | `negotiator/reasoning.py`, `negotiator/vertex.py` | The mediator runs at "low" effort, rising to "medium" only when the last round went badly (best minimum score below 4, or every option rejected). |
 | Tracing with Langfuse | `observability/tracing.py`, `core/settings.py`, `app.py` | One "negotiate" trace per run with every model call nested under it, including tokens, latency and cost. Preset traces are public; custom-group traces stay private. |
-| Offline eval suite + pass^k | `evals/synth.py`, `evals/satisfaction.py`, `evals/oracle.py`, `evals/baselines.py`, `evals/build_dataset.py`, `evals/data/`, `evals/single_agent.py`, `evals/intake_eval.py` | Synthetic groups with hidden satisfaction scores, an exact brute-force oracle, and random and single-agent baselines. `evals/intake_eval.py` checks intake against a gold set. **TODO:** pass^k harness file (in progress). |
+| Offline eval suite + pass^k | `evals/harness.py`, `evals/data/groups_v1.jsonl`, `evals/build_dataset.py`, `evals/synth.py`, `evals/satisfaction.py`, `evals/oracle.py`, `evals/baselines.py`, `evals/single_agent.py`, `evals/intake_eval.py`, `evals/results/` | `evals/harness.py` runs the real agents on 30 synthetic groups (`evals/data/groups_v1.jsonl`, built by `evals/build_dataset.py` from `evals/synth.py`). Each group has hidden utilities (`evals/satisfaction.py`), an exact brute-force oracle (`evals/oracle.py`) and a random baseline (`evals/baselines.py`). A run passes if every hard constraint holds and it closes at least half the gap between the random baseline and the oracle; pass^k means all k runs pass. Results with k=3: multi-agent pass@1 0.37, pass^3 0.07, mean gap closed 0.28; single agent (`evals/single_agent.py`) pass^3 0.17, mean gap closed 0.30 (`evals/results/`). `evals/intake_eval.py` checks intake against a gold set. |
+| Hill-climbing loop (write-up) | `evals/harness.py`, `evals/results/main_v2.jsonl`, `DESIGN.md` | `evals/harness.py run --tag` and `summarize --compare` measure a change against the baseline, paired by group. The one iteration (calibrated traveler scoring) is in `evals/results/main_v2.jsonl` and is written up in `DESIGN.md`. |
 
 ## Running locally
 
@@ -114,6 +115,21 @@ Environment variables (put them in `.env`):
 - Optional: `VERTEX_LOCATION`, `MEDIATOR_MODEL`, `TRAVELER_MODEL`, `LANGFUSE_PUBLIC_KEY`,
   `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`, `FAKE_NEGOTIATE` (`1` = scripted run, no model calls),
   `FAKE_STOP_REASON` (with `FAKE_NEGOTIATE=1`: the stop reason the scripted run ends with).
+
+## Reproduce the evaluation
+
+Real model calls (Vertex AI credentials as above). Runs resume if interrupted.
+
+```bash
+uv run python evals/build_dataset.py                              # no model calls; rewrites evals/data/groups_v1.jsonl
+uv run python evals/harness.py run --suite main --k 3
+uv run python evals/harness.py run --suite single --k 3
+uv run python evals/harness.py run --suite assertive --k 2
+uv run python evals/harness.py run --suite intake
+uv run python evals/harness.py summarize                          # prints the tables, writes evals/results/summary.csv
+uv run python evals/harness.py run --suite main --k 3 --tag v2    # a variant, after changing the code
+uv run python evals/harness.py summarize --compare main main_v2   # side by side, paired by group
+```
 
 ## Catalog
 

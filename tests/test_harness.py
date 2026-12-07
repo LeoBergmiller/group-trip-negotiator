@@ -367,3 +367,165 @@ def test_summarize_tiny_fake_results(tmp_path: Path) -> None:
     # An empty results directory still prints every table.
     empty = h.summarize(tmp_path / "none", ds)
     assert "6. Main suite by group size" in "\n".join(empty.lines)
+
+
+# ----------------------------------------------------------- tag and compare
+
+
+def test_tag_writes_to_tagged_file(tmp_path: Path, monkeypatch) -> None:
+    async def fake_run(row, group, catalog, run_index):
+        return {
+            "seed": row["seed"],
+            "size": len(group.travelers),
+            "run_index": run_index,
+            "stop_reason": "agreed",
+            "hard_ok": True,
+            "min": 0.5,
+            "gap_closed": 0.7,
+            "wall_s": 1.0,
+            "cost_usd": 0.0,
+            "infra_failure": False,
+        }
+
+    monkeypatch.setattr(h, "negotiation_run", fake_run)
+    monkeypatch.setattr("core.settings.configure_tracing", lambda: None)
+    assert h.results_path("main", tmp_path, "v2") == tmp_path / "main_v2.jsonl"
+    assert h.results_path("main", tmp_path) == tmp_path / "main.jsonl"
+
+    h.main(
+        [
+            "run",
+            "--suite",
+            "main",
+            "--k",
+            "1",
+            "--groups",
+            "2",
+            "--tag",
+            "v2",
+            "--out-dir",
+            str(tmp_path),
+        ]
+    )
+    assert not (tmp_path / "main.jsonl").exists()
+    lines = (tmp_path / "main_v2.jsonl").read_text().splitlines()
+    assert len(lines) == 2
+    # Resume works per tagged file: a second call adds nothing.
+    h.main(
+        [
+            "run",
+            "--suite",
+            "main",
+            "--k",
+            "1",
+            "--groups",
+            "2",
+            "--tag",
+            "v2",
+            "--out-dir",
+            str(tmp_path),
+        ]
+    )
+    assert len((tmp_path / "main_v2.jsonl").read_text().splitlines()) == 2
+    with pytest.raises(SystemExit):
+        h.main(["run", "--suite", "main", "--tag", "../x"])
+
+
+def _cmp_rec(seed: int, i: int, gap: float | None, **kw: Any) -> dict[str, Any]:
+    return {
+        "seed": seed,
+        "size": 2,
+        "run_index": i,
+        "hard_ok": True,
+        "per_traveler": {"a": 0.5, "b": 0.6},
+        "min": 0.5,
+        "gap_closed": gap,
+        "rounds": 1,
+        "stop_reason": "agreed",
+        "deadlock": False,
+        "wall_s": 10.0,
+        "cost_usd": 0.02,
+        "self_scores": {"a": 7, "b": 8},
+        "infra_failure": False,
+    } | kw
+
+
+def test_paired_gap_counts_and_stderr() -> None:
+    a = [
+        _cmp_rec(1, 0, 0.2),
+        _cmp_rec(1, 1, 0.4),  # mean 0.3
+        _cmp_rec(2, 0, 0.5),
+        _cmp_rec(3, 0, 0.6),
+        _cmp_rec(4, 0, 0.1),
+    ]
+    b = [
+        _cmp_rec(1, 0, 0.5),  # +0.2 better
+        _cmp_rec(2, 0, 0.51),  # +0.01 same
+        _cmp_rec(3, 0, 0.4),  # -0.2 worse
+        _cmp_rec(3, 1, 0.9, infra_failure=True),  # ignored
+        _cmp_rec(5, 0, 0.9),
+    ]  # not in A: ignored
+    p = h.paired_gap(a, b)
+    assert (p["groups"], p["better"], p["same"], p["worse"]) == (3, 1, 1, 1)
+    assert p["mean diff"] == pytest.approx(0.01 / 3)
+    import statistics as st
+
+    assert p["std err"] == pytest.approx(st.stdev([0.2, 0.01, -0.2]) / 3**0.5)
+
+
+def test_compare_on_small_fake_files(tmp_path: Path) -> None:
+    for r in [_cmp_rec(1, 0, 0.8), _cmp_rec(2, 0, 0.2)]:
+        h.append_result(tmp_path / "main.jsonl", r)
+    for r in [
+        _cmp_rec(
+            1,
+            0,
+            0.9,
+            rounds=2,
+            stop_reason="max_rounds",
+            deadlock=True,
+            self_scores={"a": 4, "b": 6},
+        ),
+        _cmp_rec(2, 0, 0.6),
+    ]:
+        h.append_result(tmp_path / "main_v2.jsonl", r)
+
+    m = h.compare_metrics(h.load_results(tmp_path / "main_v2.jsonl"))
+    assert m["agreed in round 1"] == pytest.approx(0.5)
+    assert m["deadlock rate"] == pytest.approx(0.5)
+    assert m["rounds mean"] == pytest.approx(1.5)
+    assert m["self-score mean"] == pytest.approx((4 + 6 + 7 + 8) / 4)
+    assert m["pass@1"] == pytest.approx(1.0)
+
+    rep = h.compare(
+        h.load_results(tmp_path / "main.jsonl"),
+        h.load_results(tmp_path / "main_v2.jsonl"),
+        "main",
+        "main_v2",
+    )
+    text = "\n".join(rep.lines)
+    for metric in (
+        "gap_closed mean",
+        "gap_closed median",
+        "pass@1",
+        "pass@k",
+        "pass^k",
+        "min mean",
+        "rounds mean",
+        "agreed in round 1",
+        "deadlock rate",
+        "self-score mean",
+        "self vs hidden r",
+        "wall median s",
+        "wall p95 s",
+        "cost mean $",
+        "Paired per-group",
+    ):
+        assert metric in text, metric
+    # And through the CLI, by file stem.
+    assert (
+        h.main(
+            ["summarize", "--compare", "main", "main_v2", "--out-dir", str(tmp_path)]
+        )
+        == 0
+    )
