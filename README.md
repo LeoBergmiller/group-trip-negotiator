@@ -11,8 +11,9 @@ Every venue, price and date comes from a curated catalog.
 
 ## Grader tasks
 
-Times below are ranges from 3 runs of each task on the live site (real model calls to
-Vertex AI Gemini 3.5 Flash and Flash-Lite). Model latency varies, so expect some spread.
+Times below are ranges from 3 runs of each task with real model calls to Vertex AI
+Gemini 3.5 Flash and Flash-Lite (task 1 on the live site; tasks 2 and 3 re-measured with
+the current negotiation code). Model latency varies, so expect some spread.
 If a model call stalls, the app retries it, so an occasional run takes longer than these
 ranges, but it still ends with a result.
 
@@ -27,7 +28,7 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
 1. On the **Preset groups** tab, click **Conflict: four different trips**.
 2. Click **Run negotiation**.
 
-**You should see** (36–58 s measured: 2–3 rounds, 10–15 model calls, 23k–35k tokens):
+**You should see** (23–44 s measured: 2–3 rounds, 10–15 model calls, 20k–30k tokens):
 - **Rounds streaming in live.** Each round shows:
   - the mediator's options as cards, with each traveler's score out of 10 as colored chips;
   - each traveler's objections and concessions;
@@ -41,8 +42,9 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
     round doesn't improve the least happy traveler's score. In our runs the pick was
     Philadelphia. If everyone agrees, it says **"Everyone agreed."**
   - Rarely, if the agents fail, you may instead see **"The agents had a problem, showing the
-    best option found so far."**, or **"The agents didn't respond in time, showing a basic
-    valid plan (not negotiated)."** with a card titled **"Basic plan (not negotiated)"**.
+    best option found so far."**, or **"The agents couldn't settle on a valid plan, so this
+    is a basic valid plan built by code (not negotiated)."** with a card titled **"Basic plan
+    (not negotiated)"**.
 - **A View trace link** in the summary row. It opens the Langfuse trace without logging in.
   If it says the trace isn't found, wait a few seconds and reload: traces arrive shortly after
   the run ends.
@@ -65,7 +67,8 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
    ```
 2. Click **Read descriptions**.
 
-   **You should see:** in 1–3 s, a **confirm card** for each traveler with what was read:
+   **You should see:** in 1–3 s (up to about 10 s when the model is slow), a **confirm
+   card** for each traveler with what was read:
    - budget;
    - free from / until;
    - **Wants** and **Won't do** tags (for Maya, "nightlife" is under Won't do);
@@ -79,10 +82,11 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
    stays disabled.
 3. Click **Run negotiation**.
 
-   **You should see:** the same live timeline as task 2, ending in a final itinerary (53–66 s
-   measured: 3 rounds, 9–13 model calls, 23k–31k tokens). In our runs the group usually
-   agreed on New Orleans in round 3 (**"Everyone agreed."**); once it ended on Philadelphia
-   with "No full agreement, showing the fairest option checked."
+   **You should see:** the same live timeline as task 2, ending in a final itinerary (22–45 s
+   measured: 2–3 rounds, 8–12 model calls, 15k–29k tokens). The destination varies between
+   runs: in our latest runs it was Asheville twice (once **"Everyone agreed."** in round 2,
+   once "No full agreement, showing the fairest option checked.") and Philadelphia once
+   (no full agreement).
    Custom-group traces are private: their **View trace** link needs a Langfuse login.
 
 ## Concepts and where they are used
