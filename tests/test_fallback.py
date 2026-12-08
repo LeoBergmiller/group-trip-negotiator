@@ -68,6 +68,24 @@ def test_fallback_covers_must_dos_when_it_can() -> None:
     assert len(wanted & tags) >= 4 and plan.days
 
 
+
+@pytest.mark.parametrize(("gid", "group"), GROUPS, ids=[g for g, _ in GROUPS])
+def test_fallback_lists_every_day(gid: str, group: GroupRequest) -> None:
+    plan = fallback_itinerary(group, CATALOG, feasible_set(group, CATALOG))
+    if plan is not None:
+        assert [d.day_index for d in plan.days] == list(range(plan.nights + 1))
+
+
+def test_fallback_fills_days_when_wants_are_few() -> None:
+    # Nobody names a want: before, the plan had no days at all.
+    group = dict(GROUPS)["nora-ike-wen"]
+    group = group.model_copy(update={"travelers": [
+        t.model_copy(update={"must_do_tags": [], "soft_preferences": ""}) for t in group.travelers
+    ]})
+    plan = fallback_itinerary(group, CATALOG, feasible_set(group, CATALOG))
+    assert plan is not None and check_itinerary(plan, group, CATALOG).ok
+    assert sum(1 for d in plan.days if d.activity_ids) >= 2
+
 def test_soft_tags_skip_dislikes() -> None:
     assert soft_tags("Loves slow mornings at the beach and good restaurants.") == {
         Tag.BEACH, Tag.FOOD}

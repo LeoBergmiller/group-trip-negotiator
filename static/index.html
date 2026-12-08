@@ -188,6 +188,14 @@
     .member .you { color: var(--muted); }
     .member .ready { color: var(--good); font-size: 13px; font-weight: 500; }
     .member button { padding: 2px 9px; font-size: 13px; line-height: 1.3; }
+    .room-how { margin-bottom: 18px; }
+    .room-how ol { margin: 6px 0 8px; padding-left: 22px; font-size: 14px; }
+    .room-how li { margin: 6px 0; }
+    .room-how li::marker { color: var(--sun); font-weight: 600; }
+    .room-how .meta { margin: 0; }
+    /* Button names in the steps look like small versions of the buttons. */
+    .btn-name { display: inline-block; padding: 0 9px; border-radius: 999px; font-size: 13px; line-height: 1.6;
+                white-space: nowrap; color: var(--accent); background: var(--accent-soft); border: 1px solid #bcd9d9; }
     .room-actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
     @media (max-width: 640px) {
       .hero { padding: 40px 24px 30px; } h1 { font-size: 32px; }
@@ -258,6 +266,23 @@
   </div>
 
   <div id="room-panel" class="hidden">
+    <div class="card room-how">
+      <h3>How a trip room works</h3>
+      <ol>
+        <li><b>The host creates a room</b> and sends the link to the group (2 to 5 people, host included).</li>
+        <li><b>Everyone opens the link</b> on their own laptop or phone, types their name and trip wishes
+          (budget, the dates they're free, what they want and what they won't do), and presses
+          <span class="btn-name">Read my description</span>.</li>
+        <li><b>Check what was read</b>, then press <span class="btn-name">Save to the room</span>. You only count as in once you've
+          saved: your name then shows under <i>Who's in</i> with ✓ ready. Typing alone doesn't count,
+          and nobody else can see what you typed.</li>
+        <li><b>Changed your mind?</b> Edit it and press <span class="btn-name">Update my entry</span> any time before the run starts.</li>
+        <li><b>When everyone's in</b>, the host presses <span class="btn-name">Run negotiation</span>. Keep this page open: everyone with
+          the link watches the agents negotiate live, which takes about a minute.</li>
+      </ol>
+      <p class="meta">Use the same browser to come back to the room: it remembers who you are. A room lasts
+        up to 6 hours and is cleared when the app is updated, so plan in one sitting.</p>
+    </div>
     <div id="room-start">
       <p class="sub">Plan with friends on their own laptops. Create a room and share the link. Each person
         describes their own trip wishes privately, the host starts the negotiation, and everyone watches it live.</p>
@@ -386,7 +411,10 @@ function itineraryCard(it, extraClass = "") {
   const dest = lookup.dest[it.destination_id];
   const lodg = lookup.lodg[it.lodging_id];
   const end = addDays(it.start_date, it.nights);
-  const days = [...(it.days || [])].sort((a, b) => a.day_index - b.day_index);
+  // Every day from arrival to departure; a day the plan leaves out shows as free time.
+  const byIndex = Object.fromEntries((it.days || []).map((d) => [d.day_index, d]));
+  const last = Math.max(it.nights, ...(it.days || []).map((d) => d.day_index));
+  const days = Array.from({ length: last + 1 }, (_, i) => byIndex[i] || { day_index: i, activity_ids: [] });
   return el("div", { class: `card option ${extraClass}` },
     el("h4", {}, dest ? `${dest.name}` : it.destination_id,
       dest ? el("span", { class: "meta" }, ` · ${dest.region}`) : ""),
@@ -939,12 +967,13 @@ async function refreshRoom() {
 function renderRoomMembers() {
   const v = room.view;
   $("room-count").textContent = `${v.travelers.length} of ${v.max_travelers}`;
-  $("room-role").textContent = v.is_host
-    ? `You're the host. Add your own trip wishes below, then press Run negotiation once at least ${v.min_travelers} people have joined.`
-    : "The host will start the negotiation once everyone's in. You'll see it here live.";
+  const notIn = v.you ? "" : " You're not in yet: type your wishes below, read them, then press Save to the room.";
+  $("room-role").textContent = (v.is_host
+    ? `You're the host. Press Run negotiation once everyone's name shows under Who's in (at least ${v.min_travelers}, you included if you're coming).`
+    : "The host will start the negotiation once everyone's in. Keep this page open to watch it live.") + notIn;
   const box = $("room-members");
   if (!v.travelers.length) {
-    box.replaceChildren(el("p", { class: "sub" }, "Nobody has joined yet. Share the link above."));
+    box.replaceChildren(el("p", { class: "sub" }, "Nobody's in yet. People show up here once they save their trip wishes."));
   } else {
     box.replaceChildren(...v.travelers.map((t) => {
       const kick = v.is_host && t.id !== v.you ? el("button", { class: "secondary", title: `Remove ${t.name}` }, "Remove") : null;
