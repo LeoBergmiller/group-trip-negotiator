@@ -575,7 +575,7 @@ async def test_traveler_failure_retries_then_skips(monkeypatch) -> None:
     scores = {1: {"ana": 7, "ben": 7, "cat": 7}}
     # ben fails once (retried), cat fails twice (left out with an error event).
     runner = FakeRunner(scores, fail={"ben": 1, "cat": 2})
-    result, events = await _run(monkeypatch, runner)
+    result, events = await _run(monkeypatch, runner, max_rounds=1)
     assert result.deadlock is False and result.rounds == 1
     assert {v.traveler_id for v in result.verdicts} == {"ana", "ben"}
     errors = [e for e in events if e.type == "error"]
@@ -607,9 +607,60 @@ async def test_default_mediator_has_no_tool(monkeypatch) -> None:
         return await original(agent, input, context=context, **kw)
 
     runner.run = run
-    await _run(monkeypatch, runner)
+    await _run(monkeypatch, runner, max_rounds=1)
     assert seen == [[]]
 
+
+
+# ------------------------------------------------- v4: no agreement in round 1
+
+
+@sync
+async def test_round_one_agreement_explores_a_second_round(monkeypatch) -> None:
+    # Everyone likes round 1 (9s); round 2 is worse (7s). Round 2 still runs, and
+    # the result is round 1's option and verdicts, as an agreement.
+    scores = {1: {"ana": 9, "ben": 9, "cat": 9}, 2: {"ana": 7, "ben": 7, "cat": 7}}
+    result, events = await _run(monkeypatch, FakeRunner(scores), max_rounds=3)
+    assert result.rounds == 2 and result.deadlock is False
+    assert _stop_reason(events) == "agreed"
+    assert [v.scores[0].score for v in result.verdicts] == [9, 9, 9]
+
+
+@sync
+async def test_single_round_run_can_still_agree(monkeypatch) -> None:
+    scores = {1: {"ana": 7, "ben": 7, "cat": 7}}
+    result, events = await _run(monkeypatch, FakeRunner(scores), max_rounds=1)
+    assert result.rounds == 1 and _stop_reason(events) == "agreed"
+
+
+@sync
+async def test_earlier_accepted_option_counts_as_agreement(monkeypatch) -> None:
+    # Round 1 accepted (min 6); round 2 fails to score at all -> no improvement.
+    scores = {1: {"ana": 6, "ben": 8, "cat": 8}}
+    result, events = await _run(monkeypatch, FakeRunner(scores), max_rounds=3)
+    assert _stop_reason(events) == "agreed" and result.deadlock is False
+
+
+@sync
+async def test_mediator_sees_best_so_far_in_round_two(monkeypatch) -> None:
+    prompts: list[str] = []
+    scores = {1: {"ana": 7, "ben": 9, "cat": 9}, 2: {"ana": 7, "ben": 7, "cat": 7}}
+    runner = FakeRunner(scores)
+    original = runner.run
+
+    async def run(agent, input, context=None, **kw):  # noqa: A002
+        if agent.name.startswith("mediator"):
+            prompts.append(await agent.get_system_prompt(RunContextWrapper(context)))
+        return await original(agent, input, context=context, **kw)
+
+    runner.run = run
+    await _run(monkeypatch, runner, max_rounds=2)
+    assert "Best option so far" not in prompts[0]
+    assert "lowest traveler score 7/10" in prompts[1]
+    assert "Already scored (do not repeat):" in prompts[1]
+    for tid in PRIVATE:  # the new section must not leak anything private
+        for secret in _private_strings(tid):
+            assert secret not in prompts[1].split("# Best option so far")[1]
 
 
 # --------------------------------------------------------------- v3: stopping
@@ -750,7 +801,7 @@ def _mediator_usage(result) -> list[str]:
 @sync
 async def test_rate_limit_retries_with_backoff(monkeypatch, sleeps) -> None:
     runner = ScriptedMediator({1: {"ana": 7, "ben": 7, "cat": 7}}, {1: "429", 2: "429"})
-    result, events = await _run(monkeypatch, runner)
+    result, events = await _run(monkeypatch, runner, max_rounds=1)
     assert sleeps == [3, 8]
     assert _mediator_usage(result) == ["mediator[low]", "mediator[low,retry]", "mediator[low,retry]"]
     assert [u.output_tokens for u in result.usage[:2]] == [0, 0]  # failed attempts counted
@@ -868,3 +919,4 @@ async def test_earlier_round_hang_is_still_retried(monkeypatch, sleeps) -> None:
     result, events = await _run(monkeypatch, runner, max_rounds=3)
     assert runner.mediator_calls == 3 and sleeps == [0]
     assert _stop_reason(events) == "agreed"
+

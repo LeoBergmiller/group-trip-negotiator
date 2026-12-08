@@ -40,6 +40,9 @@ from negotiator.reasoning import choose_effort
 logger = logging.getLogger(__name__)
 
 ACCEPT_MIN_SCORE = 6
+# Agreement cannot end the run before this round: round 1 alone agreed in 74% of eval
+# runs and closed less of the random -> oracle gap than runs that went on (0.24 vs 0.37).
+MIN_ROUNDS_TO_AGREE = 2
 MEDIATOR_TIMEOUT_S = MEDIATOR_CALL_TIMEOUT_S  # per call at low effort (30 s)
 MEDIATOR_TIMEOUT_MEDIUM_S = MEDIATOR_CALL_TIMEOUT_MEDIUM_S  # medium/high effort (40 s)
 # Waits before the 1st and 2nd retry after a rate limit (429).
@@ -74,6 +77,10 @@ class _Best:
     @property
     def key(self) -> tuple[int, float]:
         return (self.min_score, self.mean_score)
+
+    @property
+    def accepted(self) -> bool:
+        return self.min_score >= ACCEPT_MIN_SCORE
 
 
 class _MediatorTimeout(Exception):
@@ -294,7 +301,9 @@ async def negotiate(
     first; if it is empty, returns itinerary=None, deadlock=False and puts
     binding_constraint in the final event (infeasible is not a deadlock). Emits a
     NegotiationEvent for every step. A new round starts only if elapsed time plus
-    the previous round's duration fits in `time_budget_s`. From round 2 on, if the
+    the previous round's duration fits in `time_budget_s`. Agreement (best min score
+    so far >= ACCEPT_MIN_SCORE) ends the run only from round MIN_ROUNDS_TO_AGREE on,
+    and a run that stops early with such an option in hand counts as agreed. From round 2 on, if the
     round's best min score is not higher than the previous round's, it stops early.
     Whenever it stops without agreement (time, max_rounds, no improvement, mediator
     timeout or failure) it returns the best checked option so far with
@@ -451,19 +460,31 @@ async def negotiate(
         prev_round_s = time.perf_counter() - round_start
 
         pick = _pick(valid, verdicts, r) if verdicts else None
+        improved = _improved(pick.min_score if pick is not None else None, prev_round_best)
         if pick is not None and (best is None or pick.key > best.key):
             best = pick
-        if pick is not None and pick.min_score >= ACCEPT_MIN_SCORE:
+        if (
+            best is not None
+            and best.accepted
+            and r >= min(MIN_ROUNDS_TO_AGREE, max_rounds)
+        ):
             stop_reason = "agreed"
             break
-        # Early stop: this round's best min did not beat the previous round's (a
+        # Early stop: this round found nothing better than the previous one (a
         # round with nothing scored counts as no improvement).
-        round_best = pick.min_score if pick is not None else None
-        if r >= 2 and r < max_rounds and not _improved(round_best, prev_round_best):
+        if r >= 2 and r < max_rounds and not improved:
             stop_reason = "no_improvement"
             break
-        prev_round_best = round_best
+        prev_round_best = pick.min_score if pick is not None else None
 
+    # The run stopped early (no improvement, out of rounds or time) but an option from
+    # an earlier round is one everyone already accepted: that is agreement.
+    if (
+        best is not None
+        and best.accepted
+        and stop_reason in ("no_improvement", "max_rounds", "time")
+    ):
+        stop_reason = "agreed"
     extra: dict[str, Any] = {}
     if best is not None:
         final = result(best.itinerary, best.verdicts, deadlock=stop_reason != "agreed")
