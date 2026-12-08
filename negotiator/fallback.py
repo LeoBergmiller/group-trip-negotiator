@@ -3,8 +3,9 @@
 Used by negotiate() when no round yielded a checker-valid option (e.g. the round-1
 mediator call failed after its retries). No model calls. Picks the destination +
 lodging + nights that covers the most of the travelers' must-do and soft-preference
-tags, fills the days with the best-matching affordable activities, and returns it
-only if check_itinerary passes.
+tags, fills the days with the best-matching affordable activities (then the
+cheapest other ones, so no day is left empty when the budget allows), and returns
+it only if check_itinerary passes. Every day from 0 to nights is listed.
 """
 
 from __future__ import annotations
@@ -66,16 +67,20 @@ class _Wants:
         return MUST_WEIGHT * len(self.must & tags) + len((self.soft - self.must) & tags)
 
 
-def _pack(ranked: list[Activity], nights: int, money_pp: int) -> tuple[list[DayPlan], int]:
+def _pack(
+    ranked: list[Activity], fillers: list[Activity], n_days: int, money_pp: int
+) -> tuple[list[DayPlan], int]:
     """Greedy: best activities first, one full_day or up to two half_days per day,
-    at most `nights` days, total $/person within `money_pp`."""
+    at most `n_days` days, total $/person within `money_pp`. Days still empty
+    after that get the cheapest affordable `fillers`. Returns all n_days days;
+    a day nothing fits is listed with no activities (free time)."""
     days: list[list[Activity]] = []
     spent = 0
     for a in ranked:
         if spent + a.cost_pp_usd > money_pp:
             continue
         if a.duration == "full_day":
-            if len(days) >= nights:
+            if len(days) >= n_days:
                 continue
             days.append([a])
         else:
@@ -84,11 +89,21 @@ def _pack(ranked: list[Activity], nights: int, money_pp: int) -> tuple[list[DayP
             )
             if open_day is not None:
                 open_day.append(a)
-            elif len(days) < nights:
+            elif len(days) < n_days:
                 days.append([a])
             else:
                 continue
         spent += a.cost_pp_usd
+    used = {a.id for d in days for a in d}
+    for a in sorted(fillers, key=lambda a: (a.cost_pp_usd, a.id)):
+        if len(days) >= n_days:
+            break
+        if a.id in used or spent + a.cost_pp_usd > money_pp:
+            continue
+        days.append([a])
+        used.add(a.id)
+        spent += a.cost_pp_usd
+    days += [[] for _ in range(n_days - len(days))]
     plans = [DayPlan(day_index=i, activity_ids=[a.id for a in d]) for i, d in enumerate(days)]
     return plans, spent
 
@@ -124,7 +139,9 @@ def fallback_itinerary(
                 ranked = sorted(
                     (a for a in acts if gain(a) > 0), key=lambda a: (-gain(a), a.cost_pp_usd, a.id)
                 )
-                days, spent = _pack(ranked, nights, tightest - base)
+                fillers = [a for a in acts if gain(a) == 0]  # no dealbreakers: feasible set
+                # Days 0..nights, as the mediator plans them (the checker allows nights + 1).
+                days, spent = _pack(ranked, fillers, nights + 1, tightest - base)
                 tags = base_tags | {
                     t for d in days for aid in d.activity_ids for t in catalog.activity(aid).tags
                 }
