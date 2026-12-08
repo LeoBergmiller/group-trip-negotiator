@@ -152,6 +152,7 @@
     details summary { cursor: pointer; }
     details ul { font-size: 13px; }
     .hidden { display: none; }
+    .other-mode { display: none !important; }  /* a run that belongs to another tab */
 
     /* ---------- custom group */
     textarea { width: 100%; font: inherit; min-height: 72px; padding: 10px 12px; border: 1px solid var(--line);
@@ -341,7 +342,7 @@
 
 const state = { scenarios: [], catalog: null, selected: null, running: false, timer: null,
                 started: 0, rounds: {}, proposals: {}, names: {}, sawError: false,
-                mode: "presets", custom: [], nextKey: 1 };
+                mode: "presets", runMode: null, custom: [], nextKey: 1 };
 const $ = (id) => document.getElementById(id);
 
 function el(tag, attrs = {}, ...children) {
@@ -598,7 +599,18 @@ function finish(result) {
   ));
   sum.classList.remove("hidden");
   $("status").textContent = `Done in ${secs}s.`;
+  showRunArea();
   updateRunButton();
+}
+
+// The timeline and summary belong to the tab that started the run: other tabs
+// hide them, and switching back shows them again. While a run is going, its
+// status line stays visible on every tab, so a disabled Run button is explained.
+function showRunArea() {
+  const mine = state.runMode === state.mode;
+  $("timeline").classList.toggle("other-mode", !mine);
+  $("summary").classList.toggle("other-mode", !mine);
+  $("status").classList.toggle("other-mode", !mine && !state.running);
 }
 
 function updateRunButton() {
@@ -615,7 +627,8 @@ function run() {
     if (!state.selected) return;
     const scenario = state.scenarios.find((s) => s.id === state.selected);
     const names = Object.fromEntries(scenario.travelers.map((t) => [t.id, t.name]));
-    startRun(names, `/api/negotiate?scenario_id=${encodeURIComponent(state.selected)}`, { method: "GET" });
+    startRun(names, `/api/negotiate?scenario_id=${encodeURIComponent(state.selected)}`,
+      { method: "GET" }, "presets");
   } else if (state.mode === "room") {
     runRoom();
   } else {
@@ -625,11 +638,13 @@ function run() {
     // Custom groups go in the POST body, never the URL: private fields must not reach request logs.
     startRun(names, "/api/negotiate", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(group),
-    });
+    }, "custom");
   }
 }
 
-function startRun(names, url, init) {
+function startRun(names, url, init, mode) {
+  state.runMode = mode;
+  showRunArea();
   $("timeline").replaceChildren();
   $("summary").classList.add("hidden");
   state.rounds = {}; state.proposals = {}; state.sawError = false;
@@ -704,6 +719,7 @@ function setMode(mode) {
     $(`tab-${m}`).classList.toggle("active", mode === m);
     $(`${m}-panel`).classList.toggle("hidden", mode !== m);
   }
+  showRunArea();
   if (mode === "custom" && !state.custom.length) {
     state.custom = EXAMPLES.map(([n, t]) => newTraveler(n, t));
     renderCustom();
@@ -874,6 +890,9 @@ function buildGroup() {
     return out.payload;
   });
   if (problems.length) {
+    state.runMode = "custom";
+    $("summary").classList.add("hidden");
+    showRunArea();
     $("timeline").replaceChildren(el("div", { class: "banner error" }, "Please fix: ",
       el("ul", {}, problems.map((x) => el("li", {}, x)))));
     return null;
@@ -1099,7 +1118,7 @@ function watchRoomRun(runId) {
   if (state.running || runId <= room.seenRun) return;
   room.seenRun = runId;
   const names = Object.fromEntries((room.view?.travelers || []).map((t) => [t.id, t.name]));
-  startRun(names, `/api/rooms/${encodeURIComponent(room.id)}/stream`, { method: "GET" });
+  startRun(names, `/api/rooms/${encodeURIComponent(room.id)}/stream`, { method: "GET" }, "room");
 }
 
 $("tab-room").addEventListener("click", () => setMode("room"));
