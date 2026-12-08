@@ -4,93 +4,223 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Group Trip Negotiator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #f6f7f9; --card: #fff; --ink: #1d2330; --muted: #5d6577; --line: #dfe3ea;
-      --accent: #2f5fd0; --good: #1f8a4c; --mid: #b7791f; --bad: #c53030;
+      --bg: #f6efe2; --card: #fffdf9; --ink: #1d2733; --muted: #66707c; --line: #ece2d1;
+      --accent: #0e6e7a; --accent-soft: #e4f1f0; --sun: #d9622b; --sun-dark: #b84d1c; --sun-soft: #fbe6d6;
+      --good: #2b7a4b; --mid: #a8650f; --bad: #b83227;
+      --serif: "Fraunces", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+      --sans: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --shadow: 0 1px 2px rgba(70, 45, 15, .05), 0 4px 14px rgba(70, 45, 15, .06);
+      --shadow-lift: 0 2px 4px rgba(70, 45, 15, .06), 0 12px 28px rgba(70, 45, 15, .12);
+      --radius: 16px;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-           background: var(--bg); color: var(--ink); }
-    main { max-width: 1000px; margin: 0 auto; padding: 24px 16px 64px; }
-    h1 { margin: 0 0 4px; font-size: 26px; }
-    h2 { font-size: 18px; margin: 28px 0 10px; }
-    h3 { margin: 0 0 6px; font-size: 16px; }
+    body { margin: 0; font: 15px/1.55 var(--sans); color: var(--ink); background: var(--bg);
+           background-image: radial-gradient(circle at 12% 8%, #fbe3c8 0, transparent 38%),
+                             radial-gradient(circle at 92% 30%, #fbd9b8 0, transparent 40%);
+           background-attachment: fixed; -webkit-font-smoothing: antialiased; }
+    main { max-width: 1040px; margin: 0 auto; padding: 0 20px 80px; }
+    a { color: var(--accent); text-underline-offset: 3px; }
+
+    /* ---------- header */
+    .hero { position: relative; margin: 0 -20px 12px; padding: 52px 36px 40px; color: #fff;
+            border-radius: 0 0 28px 28px; overflow: hidden; box-shadow: var(--shadow);
+            background: linear-gradient(135deg, #0a4f5c 0%, #0e6e7a 48%, #e08a4a 100%); }
+    .hero::after { content: ""; position: absolute; right: -60px; bottom: -90px; width: 260px; height: 260px;
+                   border-radius: 50%; background: radial-gradient(circle, rgba(255, 214, 160, .55), transparent 70%); }
+    .hero svg { position: absolute; right: 0; top: 0; width: 60%; height: 100%; opacity: .5; pointer-events: none; }
+    .hero h1, .hero .sub, .hero .eyebrow { position: relative; z-index: 1; }
+    .hero h1 { color: #fff; }
+    .hero .sub { color: #e6f2f1; max-width: 600px; margin: 0; font-size: 16px; }
+    .eyebrow { display: inline-block; margin-bottom: 14px; padding: 4px 12px; border-radius: 999px;
+               font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+               background: rgba(255, 255, 255, .16); border: 1px solid rgba(255, 255, 255, .28); }
+    h1 { margin: 0 0 10px; font: 600 42px/1.08 var(--serif); letter-spacing: -.01em; }
+    h2 { font: 600 22px/1.2 var(--serif); margin: 40px 0 16px; letter-spacing: -.005em; }
+    h2::after { content: ""; display: block; width: 36px; height: 3px; margin-top: 8px; border-radius: 3px; background: var(--sun); }
+    h3 { margin: 0 0 6px; font: 600 18px/1.25 var(--serif); }
     .sub { color: var(--muted); margin: 0 0 16px; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
-            padding: 14px 16px; margin-bottom: 12px; }
-    .scenarios { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
-    .scenario { cursor: pointer; }
-    .scenario.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
-    .scenario p { margin: 4px 0 10px; color: var(--muted); font-size: 14px; }
-    .traveler { border-top: 1px solid var(--line); padding: 6px 0; font-size: 13px; }
-    .traveler b { font-size: 14px; }
-    .tag { display: inline-block; background: #eef2fb; color: #2a3f73; border-radius: 999px;
-           padding: 0 8px; margin: 2px 4px 2px 0; font-size: 12px; }
-    .controls { display: flex; gap: 12px; align-items: center; margin: 18px 0; flex-wrap: wrap; }
-    button { font: inherit; padding: 8px 18px; border-radius: 8px; border: 1px solid var(--accent);
-             background: var(--accent); color: #fff; cursor: pointer; }
-    button.secondary { background: #fff; color: var(--accent); }
-    button:disabled { opacity: .5; cursor: default; }
-    #status { color: var(--muted); }
-    .round { border-left: 3px solid var(--accent); padding-left: 14px; margin: 18px 0; }
-    .round > h3 { color: var(--accent); }
-    .options { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); }
-    .option h4 { margin: 0; font-size: 16px; }
-    .meta { color: var(--muted); font-size: 13px; margin: 2px 0 8px; }
-    .days { margin: 6px 0; padding-left: 18px; font-size: 14px; }
-    .days li { margin: 2px 0; }
-    .why { font-style: italic; color: var(--muted); font-size: 13px; }
-    .chips { margin-top: 8px; min-height: 26px; }
-    .chip { display: inline-block; border-radius: 999px; padding: 1px 10px; margin: 2px 4px 2px 0;
-            font-size: 13px; color: #fff; animation: pop .25s ease-out; }
-    .chip.good { background: var(--good); } .chip.mid { background: var(--mid); } .chip.bad { background: var(--bad); }
+    .perks { display: grid; gap: 14px; margin: 28px 0 8px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+    .perk { padding: 18px 18px 16px; border-radius: var(--radius); background: rgba(255, 253, 249, .72);
+            border: 1px solid var(--line); box-shadow: var(--shadow); }
+    .perk-icon { display: grid; place-items: center; width: 38px; height: 38px; margin-bottom: 10px;
+                 border-radius: 12px; font-size: 19px; background: var(--sun-soft); }
+    .perk h3 { font-size: 16.5px; margin-bottom: 6px; }
+    .perk p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+
+    /* ---------- cards */
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+            padding: 18px 20px; margin-bottom: 14px; box-shadow: var(--shadow); }
+    .scenarios { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); }
+    /* Postcard look: airmail stripe along the top edge. */
+    .scenario { cursor: pointer; position: relative; padding-top: 24px; overflow: hidden;
+                transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+    .scenario::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 6px;
+      background: repeating-linear-gradient(135deg, var(--bad) 0 10px, var(--card) 10px 16px,
+                                            #24508f 16px 26px, var(--card) 26px 32px); }
+    .scenario:hover { transform: translateY(-3px); box-shadow: var(--shadow-lift); }
+    .scenario.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset, var(--shadow-lift); }
+    .scenario.selected::after { content: "✈ Selected"; position: absolute; top: 18px; right: 14px;
+      font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent);
+      border: 1.5px solid var(--accent); border-radius: 5px; padding: 2px 7px; transform: rotate(4deg); background: var(--card); }
+    .scenario h3 { padding-right: 96px; }
+    .scenario p { margin: 6px 0 12px; color: var(--muted); font-size: 14px; }
+    .traveler { position: relative; border-top: 1px dashed var(--line); padding: 10px 0 8px 42px; font-size: 13px; color: var(--muted); }
+    .traveler b { font-size: 14px; color: var(--ink); }
+    .avatar { position: absolute; left: 0; top: 10px; width: 30px; height: 30px; border-radius: 50%;
+              display: grid; place-items: center; font: 600 13px/1 var(--sans); color: #fff;
+              background: linear-gradient(135deg, var(--accent), #2a9aa0); }
+    .traveler:nth-child(4n+1) .avatar { background: linear-gradient(135deg, var(--sun), #e98b54); }
+    .traveler:nth-child(4n+2) .avatar { background: linear-gradient(135deg, #7a5bb5, #9a7fd0); }
+    .traveler:nth-child(4n+3) .avatar { background: linear-gradient(135deg, #2b7a4b, #4c9c6b); }
+    .tag { display: inline-block; background: var(--accent-soft); color: #0b4f58; border-radius: 999px;
+           padding: 1px 10px; margin: 4px 4px 2px 0; font-size: 12px; font-weight: 500; }
+
+    /* ---------- controls */
+    .controls { display: flex; gap: 16px; align-items: center; margin: 28px 0; flex-wrap: wrap; }
+    button { font: 500 15px/1.2 var(--sans); padding: 10px 20px; border-radius: 999px; border: 1px solid var(--accent);
+             background: var(--accent); color: #fff; cursor: pointer;
+             transition: background .15s ease, transform .1s ease, box-shadow .15s ease; }
+    button:not(:disabled):active { transform: translateY(1px); }
+    button:focus-visible { outline: 3px solid rgba(14, 110, 122, .35); outline-offset: 2px; }
+    button.secondary { background: var(--card); color: var(--accent); border-color: #bcd9d9; }
+    button.secondary:not(:disabled):hover { background: var(--accent-soft); }
+    button:disabled { opacity: .45; cursor: default; }
+    #run { background: var(--sun); border-color: var(--sun); font-weight: 600; padding: 14px 30px; font-size: 16px;
+           box-shadow: 0 6px 16px rgba(217, 98, 43, .28); }
+    #run:not(:disabled):hover { background: var(--sun-dark); border-color: var(--sun-dark); }
+    #run::before { content: "✈  "; }
+    #status { color: var(--muted); font-variant-numeric: tabular-nums; }
+    /* Tabs as one segmented control. */
+    .tabs { display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 18px; border-radius: 999px;
+            background: rgba(255, 253, 249, .7); border: 1px solid var(--line); box-shadow: var(--shadow); }
+    .tab { background: transparent; color: var(--muted); border-color: transparent; padding: 8px 18px; }
+    .tab:not(.active):hover { color: var(--accent); background: var(--accent-soft); }
+    .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+    /* ---------- timeline */
+    /* Each round is a stop on a dashed route. */
+    .round { position: relative; border-left: 2px dashed #9cc7c9; padding-left: 26px; margin: 28px 0 28px 10px; }
+    .round > h3 { color: var(--accent); font-size: 20px; margin-bottom: 12px; }
+    .round > h3::before { content: ""; position: absolute; left: -10px; top: 2px; width: 18px; height: 18px;
+      border-radius: 50%; background: var(--card); border: 4px solid var(--accent); box-sizing: border-box; }
+    .options { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+    .option h4 { margin: 0; font: 600 18px/1.3 var(--serif); }
+    .option > .meta:first-child { font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase;
+                                   color: var(--sun-dark); margin: 0 0 6px; }
+    .meta { color: var(--muted); font-size: 13px; margin: 2px 0 10px; }
+    .days { margin: 8px 0; padding-left: 18px; font-size: 14px; }
+    .days li { margin: 4px 0; }
+    .days li::marker { color: var(--sun); }
+    .why { font-style: italic; color: var(--muted); font-size: 13px; margin-top: 8px; }
+    .chips { margin-top: 12px; min-height: 26px; }
+    .chip { display: inline-block; border-radius: 999px; padding: 2px 11px; margin: 2px 5px 2px 0;
+            font-size: 12.5px; font-weight: 600; border: 1px solid; animation: pop .25s ease-out; }
+    .chip.good { background: #e3f3e9; color: #1f5f39; border-color: #b7dcc4; }
+    .chip.mid { background: #fcefd9; color: #7d4a07; border-color: #efd19f; }
+    .chip.bad { background: #fbe3e0; color: #8e2419; border-color: #f0b8b1; }
     @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
-    .log { font-size: 14px; margin: 6px 0; }
+    .log { font-size: 14px; margin: 10px 0; padding: 10px 14px; border-radius: 12px; background: rgba(255, 253, 249, .65);
+           border: 1px solid var(--line); }
     .log .who { font-weight: 600; }
-    .log ul { margin: 2px 0 0; padding-left: 18px; color: var(--muted); }
-    .banner { border-radius: 10px; padding: 14px 16px; margin: 16px 0; font-weight: 500; }
-    .banner.error { background: #fdecec; border: 1px solid #f3b4b4; color: #8a1f1f; }
-    .banner.deadlock { background: #fff6e6; border: 1px solid #f1cf8f; color: #7a4d00; }
-    .banner.infeasible { background: #f3f4f7; border: 1px solid #c9cdd8; color: #333a4d; }
-    .banner.agreed { background: #e9f7ef; border: 1px solid #a8dcbc; color: #1d5e36; }
-    .banner.fake { background: #eef2fb; border: 1px dashed var(--accent); color: #2a3f73; font-size: 13px; }
-    .final { border: 2px solid var(--good); }
-    .final > h3 { color: var(--good); }
-    .summary { display: flex; gap: 24px; flex-wrap: wrap; font-size: 14px; }
-    .summary div b { display: block; font-size: 20px; }
-    details { margin-top: 40px; color: var(--muted); }
+    .log ul { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
+    .banner { border-radius: 14px; padding: 14px 18px; margin: 20px 0; font-weight: 500; border: 1px solid;
+              border-left-width: 5px; box-shadow: var(--shadow); }
+    .banner.error { background: #fdeeec; border-color: #f0b8b1; border-left-color: var(--bad); color: #8a1f1f; }
+    .banner.deadlock { background: #fff5e6; border-color: #f1d3a1; border-left-color: var(--mid); color: #7a4d00; }
+    .banner.infeasible { background: #f4f4f6; border-color: #d3d6de; border-left-color: #6b7383; color: #333a4d; }
+    .banner.agreed { background: #eaf6ee; border-color: #b7dcc4; border-left-color: var(--good); color: #1d5e36; }
+    .banner.fake { background: #eef3f8; border: 1px dashed var(--accent); border-left-width: 1px; color: #2a3f73;
+                   font-size: 13px; box-shadow: none; }
+    /* Final itinerary as a boarding pass: colored header band and a perforated edge. */
+    .final { position: relative; border: 1px solid #b9d6d6; padding-top: 0; overflow: visible;
+             border-bottom: 2px dashed var(--accent); box-shadow: var(--shadow-lift); }
+    .final > h3 { margin: 0 -20px 16px; padding: 14px 20px; color: #fff; font-size: 20px; letter-spacing: .01em;
+                  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+                  background: linear-gradient(100deg, var(--accent), #1a8c90 60%, #e08a4a); }
+    .final > h3::before { content: "✈  "; }
+    .final h4 { font-size: 24px; }
+    .summary { display: flex; gap: 0; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+    .summary > div { padding: 4px 28px 4px 0; margin-right: 28px; border-right: 1px solid var(--line); }
+    .summary > div:last-child { border-right: 0; }
+    .summary div b { display: block; font: 600 26px/1.2 var(--serif); color: var(--ink); }
+    details { margin-top: 56px; color: var(--muted); font-size: 14px; }
+    details summary { cursor: pointer; }
     details ul { font-size: 13px; }
     .hidden { display: none; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
-    .tab { background: #fff; color: var(--accent); }
-    .tab.active { background: var(--accent); color: #fff; }
-    textarea { width: 100%; font: inherit; min-height: 64px; padding: 8px; border: 1px solid var(--line);
-               border-radius: 8px; resize: vertical; }
-    input, select { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; }
-    .ct-head { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-    .ct-head input { flex: 1; max-width: 240px; }
+
+    /* ---------- custom group */
+    textarea { width: 100%; font: inherit; min-height: 72px; padding: 10px 12px; border: 1px solid var(--line);
+               border-radius: 12px; resize: vertical; background: #fffefb; }
+    input, select { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fffefb; }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent);
+                                                box-shadow: 0 0 0 3px rgba(14, 110, 122, .15); }
+    input[type="checkbox"] { accent-color: var(--accent); }
+    .ct-head { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+    .ct-head input { flex: 1; max-width: 240px; font-weight: 600; }
     .ct-status { font-size: 13px; color: var(--muted); }
-    .ct-status.ok { color: var(--good); }
-    .questions { background: #fff6e6; border: 1px solid #f1cf8f; border-radius: 8px; padding: 8px 12px;
-                 margin-top: 8px; color: #7a4d00; font-size: 14px; }
+    .ct-status.ok { color: var(--good); font-weight: 500; }
+    .questions { background: #fff5e6; border: 1px solid #f1d3a1; border-radius: 12px; padding: 10px 14px;
+                 margin-top: 10px; color: #7a4d00; font-size: 14px; }
     .questions ul { margin: 4px 0; padding-left: 18px; }
-    .confirm { display: grid; grid-template-columns: 170px 1fr auto; gap: 8px 12px; align-items: start;
-               margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
-    .confirm .lbl { font-weight: 600; font-size: 14px; padding-top: 4px; }
-    .confirm .priv { font-size: 12px; color: var(--muted); white-space: nowrap; padding-top: 4px; }
-    .checks label { display: inline-block; margin: 2px 12px 2px 0; font-size: 13px; }
-    .nights { margin: 4px 0 12px; }
-    .nights input { width: 64px; }
+    .confirm { display: grid; grid-template-columns: 170px 1fr auto; gap: 10px 14px; align-items: start;
+               margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 14px; }
+    .confirm .lbl { font-weight: 600; font-size: 14px; padding-top: 6px; }
+    .confirm .priv { font-size: 12px; color: var(--muted); white-space: nowrap; padding-top: 6px; }
+    .checks label { display: inline-block; margin: 3px 14px 3px 0; font-size: 13px; }
+    .nights { margin: 4px 0 16px; }
+    .nights input { width: 68px; }
+    @media (max-width: 640px) {
+      .hero { padding: 40px 24px 30px; } h1 { font-size: 32px; }
+      .hero svg { display: none; }  /* no room beside the label on a phone */
+      .confirm { grid-template-columns: 1fr; } .summary > div { border-right: 0; }
+    }
   </style>
 </head>
 <body>
 <main>
-  <h1>Group Trip Negotiator</h1>
-  <p class="sub">Each traveler has a private agent. The agents negotiate, and a mediator picks the final trip.
-    Hard limits (budget, dates, dealbreakers) are checked by code.</p>
+  <header class="hero">
+    <svg viewBox="0 0 600 200" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+      <g transform="translate(0 16)">
+      <path d="M60 80 C 170 10, 280 95, 400 45 S 500 30, 540 22" fill="none" stroke="#fff"
+            stroke-width="2.5" stroke-dasharray="8 9" stroke-linecap="round"/>
+      <circle cx="60" cy="80" r="6" fill="#fff"/>
+      <circle cx="400" cy="45" r="6" fill="none" stroke="#fff" stroke-width="2.5"/>
+      <!-- Nose points along the path's end direction (-11.3°); the tail sits just past the last dash. -->
+      <path transform="translate(571 16) rotate(-11.3) scale(1.3)" fill="#fff"
+            d="M14 0 L-4 -2 L-10 -12 L-14 -12 L-9 -2 L-14 -1.5 L-17 -6 L-20 -6 L-18 0 L-20 6 L-17 6 L-14 1.5 L-9 2 L-14 12 L-10 12 L-4 2 Z"/>
+      </g>
+    </svg>
+    <span class="eyebrow">✈ Plan a trip with your friends</span>
+    <h1>Group Trip Negotiator</h1>
+    <p class="sub">Each traveler has a private agent that negotiates the group trip itinerary on their behalf.
+      A mediator agent weighs everyone's preferences into the final trip itinerary, and code makes sure it
+      respects every budget, date and dealbreaker.</p>
+  </header>
 
-  <h2>1. Pick a group</h2>
+  <section class="perks" aria-label="Why plan your trip here">
+    <div class="perk"><span class="perk-icon" aria-hidden="true">🔒</span>
+      <h3>Your budget stays private</h3>
+      <p>Budgets and dealbreakers are private by default. The other travelers' agents and the mediator never
+        see them, so nobody has to say a number out loud.</p></div>
+    <div class="perk"><span class="perk-icon" aria-hidden="true">✅</span>
+      <h3>Plans that actually fit</h3>
+      <p>Every option is checked by code against everyone's budget, dates and dealbreakers, and built only
+        from a curated catalog. No invented venues or prices.</p></div>
+    <div class="perk"><span class="perk-icon" aria-hidden="true">⚖️</span>
+      <h3>Fair to everyone</h3>
+      <p>The mediator works to lift the least happy traveler, not just the average, and the final plan shows
+        what each person compromised on.</p></div>
+    <div class="perk"><span class="perk-icon" aria-hidden="true">⏱️</span>
+      <h3>About a minute, not weeks of group chat</h3>
+      <p>A full negotiation usually takes about a minute, and you can watch every round as it happens.</p></div>
+  </section>
+
+  <h2>Pick a group</h2>
   <div class="tabs">
     <button class="tab active" id="tab-presets">Preset groups</button>
     <button class="tab" id="tab-custom">Custom group</button>
@@ -185,6 +315,7 @@ function renderScenarios() {
       el("p", {}, s.description),
       el("div", { class: "meta" }, `${s.nights_min}–${s.nights_max} nights`),
       s.travelers.map((t) => el("div", { class: "traveler" },
+        el("span", { class: "avatar", "aria-hidden": "true" }, (t.name || "?").trim().charAt(0).toUpperCase()),
         el("b", {}, t.name), " · free ",
         `${fmt(utcDate(t.available_start))} – ${fmt(utcDate(t.available_end))}`,
         t.min_lodging_tier ? ` · ${t.min_lodging_tier}+ lodging` : "",
