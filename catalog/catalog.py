@@ -17,8 +17,8 @@ STUB_CATALOG = DATA_DIR / "stub.json"
 def load_catalog(path: str | None = None) -> Catalog:
     """Load and validate a catalog JSON file.
 
-    Called once per process by app startup, negotiation, evals and the oracle.
-    Default: catalog/data/catalog.json if it exists, else catalog/data/stub.json.
+    Callers cache the result (the app and intake load it once per process; evals
+    load their frozen copy once per run). Default: catalog/data/catalog.json if it exists, else catalog/data/stub.json.
     Must never invent or patch entries; invalid data raises pydantic.ValidationError.
     """
     resolved = (

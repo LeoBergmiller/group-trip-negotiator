@@ -366,6 +366,20 @@ def test_scrub_verdict_removes_own_budget_only() -> None:
     assert out.follow_up_answer == "My cap is [private]."
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Over my 750 limit.", "Over my [private] limit."),  # bare figure, exact
+    ("750, really", "[private], really"),
+    ("0.75k is my cap", "[private] is my cap"),
+    ("about 0.75 grand", "about [private]"),
+    ("Arrive 2027-03-04, day 2, 3 nights", "Arrive 2027-03-04, day 2, 3 nights"),
+    ("a 760 rating", "a 760 rating"),  # bare figures must match exactly
+])
+def test_scrub_text_bare_figures(text: str, expected: str) -> None:
+    from negotiator.privacy import scrub_text
+
+    assert scrub_text(text, 750) == expected
+
+
 # --------------------------------------------------------------- the loop
 
 
@@ -576,10 +590,70 @@ async def test_traveler_failure_retries_then_skips(monkeypatch) -> None:
     # ben fails once (retried), cat fails twice (left out with an error event).
     runner = FakeRunner(scores, fail={"ben": 1, "cat": 2})
     result, events = await _run(monkeypatch, runner, max_rounds=1)
-    assert result.deadlock is False and result.rounds == 1
+    # cat never scored the option, so 7/7 from the others is not agreement.
+    assert result.deadlock is True and result.rounds == 1
+    assert _stop_reason(events) == "max_rounds"
     assert {v.traveler_id for v in result.verdicts} == {"ana", "ben"}
     errors = [e for e in events if e.type == "error"]
     assert len(errors) == 1 and errors[0].payload["traveler_id"] == "cat"
+    # Failed calls are counted too, with 0 tokens.
+    cat_calls = [u for u in result.usage if u.agent == "traveler:cat"]
+    assert len(cat_calls) == 2 and all(u.output_tokens == 0 for u in cat_calls)
+    assert len([u for u in result.usage if u.agent == "traveler:ben"]) == 2
+
+
+@sync
+async def test_all_travelers_scoring_can_still_agree(monkeypatch) -> None:
+    scores = {1: {"ana": 7, "ben": 7, "cat": 7}}
+    result, events = await _run(monkeypatch, FakeRunner(scores, fail={"ben": 1}), max_rounds=1)
+    assert result.deadlock is False and _stop_reason(events) == "agreed"
+
+
+class StallingTraveler(FakeRunner):
+    """Like FakeRunner, but the first `stalls[tid]` calls for a traveler hang."""
+
+    def __init__(self, *a, stalls: dict[str, int], **kw):
+        super().__init__(*a, **kw)
+        self.stalls = dict(stalls)
+
+    async def run(self, agent, input, context=None, **kw):  # noqa: A002
+        if not agent.name.startswith("mediator"):
+            tid = agent.name.split(":")[1]
+            if self.stalls.get(tid, 0) > 0:
+                self.stalls[tid] -= 1
+                self.calls.append(agent.name)
+                await asyncio.sleep(10)
+        return await super().run(agent, input, context=context, **kw)
+
+
+def _short_traveler_timeouts(monkeypatch, timeout: float, hedge: float | None) -> None:
+    from negotiator import fanout
+
+    monkeypatch.setattr(fanout, "TRAVELER_CALL_TIMEOUT_S", timeout)
+    monkeypatch.setattr(fanout, "TRAVELER_HEDGE_AFTER_S", hedge)
+
+
+@sync
+async def test_traveler_backup_call_answers_when_first_stalls(monkeypatch) -> None:
+    _short_traveler_timeouts(monkeypatch, timeout=0.5, hedge=0.05)
+    runner = StallingTraveler({1: {"ana": 7, "ben": 7, "cat": 7}}, stalls={"ana": 1})
+    result, events = await _run(monkeypatch, runner, max_rounds=1)
+    assert _stop_reason(events) == "agreed"
+    assert not any(e.type == "error" for e in events)
+    ana = {u.agent: u for u in result.usage if u.agent.startswith("traveler:ana")}
+    assert ana["traveler:ana"].output_tokens == 0  # the stalled call, cancelled
+    assert ana["traveler:ana[hedge]"].output_tokens > 0
+
+
+@sync
+async def test_stalled_traveler_is_cut_off_at_the_call_timeout(monkeypatch) -> None:
+    _short_traveler_timeouts(monkeypatch, timeout=0.1, hedge=None)
+    runner = StallingTraveler({1: {"ana": 7, "ben": 7, "cat": 7}}, stalls={"ana": 5})
+    result, events = await _run(monkeypatch, runner, max_rounds=1)
+    errors = [e for e in events if e.type == "error"]
+    assert len(errors) == 1 and errors[0].payload["traveler_id"] == "ana"
+    assert "TimeoutError" in errors[0].payload["message"]
+    assert result.wall_ms < 2000 and result.deadlock is True
 
 
 def test_check_options_call_cap() -> None:

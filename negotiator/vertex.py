@@ -60,7 +60,3 @@ def vertex_model_settings(
         max_tokens=max_tokens,
         extra_args=extra,
     )
-
-
-def model_timeout_s() -> int:
-    return _settings().model_timeout_s

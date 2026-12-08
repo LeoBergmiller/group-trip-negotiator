@@ -12,6 +12,7 @@ from agents import Runner
 from agents.exceptions import ModelBehaviorError
 
 from constraints import checker
+from constraints.public_text import public_violation
 from core.schemas import (
     Catalog,
     CheckResult,
@@ -58,8 +59,8 @@ _PAIR_KINDS = {"budget", "dealbreaker", "catalog"}
 
 MediatorEffort = Literal["dynamic", "low", "medium", "high"]
 # Why the loop stopped; goes in the final event payload as "stop_reason".
-# "error" (the mediator failed after its retries) and "fallback" (no round gave a
-# valid option, so a code-built plan is returned) are not in the original list.
+# "error": the mediator failed after its retries. "fallback": no round gave a valid
+# option, so a code-built plan is returned.
 StopReason = Literal[
     "agreed", "no_improvement", "max_rounds", "time", "infeasible", "error", "fallback"
 ]
@@ -77,6 +78,7 @@ class _Best:
     itinerary: Itinerary
     verdicts: list[TravelerVerdict]
     round: int
+    complete: bool  # every traveler scored it (none failed twice)
 
     @property
     def key(self) -> tuple[int, float]:
@@ -84,7 +86,9 @@ class _Best:
 
     @property
     def accepted(self) -> bool:
-        return self.min_score >= ACCEPT_MIN_SCORE
+        """Everyone scored it at least ACCEPT_MIN_SCORE. A traveler whose agent failed
+        never accepted it, so an incomplete pick is never agreement."""
+        return self.complete and self.min_score >= ACCEPT_MIN_SCORE
 
 
 class _MediatorTimeout(Exception):
@@ -169,9 +173,10 @@ async def _hedged_mediator_call(
 ) -> Proposal:
     """`agent`'s call, plus an identical one (named "...,hedge]") if the first has
     not answered after MEDIATOR_HEDGE_AFTER_FRACTION * call_timeout. The first
-    valid answer wins and the other call is cancelled. Each call gets call_timeout;
-    raises _CallFailed (TimeoutError inside) if neither answers in time, else the
-    failure of the last call to fail."""
+    valid answer wins and the other call is cancelled. Without a hedge the call gets
+    call_timeout; with one, both calls wait until call_timeout after the hedge
+    started. Raises _CallFailed (TimeoutError inside) if neither answers in time,
+    else the failure of the last call to fail."""
     first = asyncio.create_task(_mediator_call(ctx, agent))
     tasks = [first]
     start = time.perf_counter()
@@ -303,23 +308,26 @@ def _option_scores(n_options: int, verdicts: list[TravelerVerdict]) -> list[list
     return scores
 
 
-def _pick(valid: list[Itinerary], verdicts: list[TravelerVerdict], r: int) -> _Best:
-    """Highest min score across travelers; ties broken by the higher mean."""
+def _pick(
+    valid: list[Itinerary], verdicts: list[TravelerVerdict], r: int, n_travelers: int
+) -> _Best:
+    """Highest min score across the travelers who answered; ties broken by the higher
+    mean. `complete` is False when some traveler's verdict is missing."""
     scores = _option_scores(len(valid), verdicts)
     i = max(
         range(len(valid)),
         key=lambda i: (min(scores[i]), sum(scores[i]) / len(scores[i])),
     )
-    return _Best(min(scores[i]), sum(scores[i]) / len(scores[i]), valid[i], verdicts, r)
+    return _Best(
+        min(scores[i]), sum(scores[i]) / len(scores[i]), valid[i], verdicts, r,
+        complete=len(verdicts) == n_travelers,
+    )
 
 
 def _public_violation(group: GroupRequest, v: Violation) -> Violation:
-    """Violation safe for the browser: generic text, no traveler id unless dates."""
-    return Violation(
-        kind=v.kind,
-        traveler_id=v.traveler_id if v.kind == "dates" else None,
-        detail=generic_reason(group, v, name_people=False),
-    )
+    """Violation safe for the browser: generic text, no traveler id for budget or
+    dealbreaker violations (constraints.public_text.public_violation)."""
+    return Violation(**public_violation(group, v))
 
 
 def _option_label(it: Itinerary, catalog: Catalog) -> str:
@@ -369,8 +377,9 @@ async def negotiate(
     first; if it is empty, returns itinerary=None, deadlock=False and puts
     binding_constraint in the final event (infeasible is not a deadlock). Emits a
     NegotiationEvent for every step. A new round starts only if elapsed time plus
-    the previous round's duration fits in `time_budget_s`. Agreement (best min score
-    so far >= ACCEPT_MIN_SCORE) ends the run only from round MIN_ROUNDS_TO_AGREE on,
+    the previous round's duration fits in `time_budget_s`. Agreement (an option every
+    traveler scored at least ACCEPT_MIN_SCORE; a traveler whose agent failed twice
+    has not accepted) ends the run only from round MIN_ROUNDS_TO_AGREE on,
     and a run that stops early with such an option in hand counts as agreed. From
     round 2 on, if the round's best min score is not higher than the previous
     round's, it stops early.
@@ -395,7 +404,7 @@ async def negotiate(
     mediator_effort / mediator_tool exist for measurement (compare_mediator.py):
     "dynamic" picks low or medium per round with reasoning.choose_effort. The
     check_options tool is off by default: with it, medium-effort mediator calls
-    went past the 60 s timeout in every measured "conflict" run.
+    timed out in every measured "conflict" run (the limit was 60 s then).
     """
     start = time.perf_counter()
     ctx = NegotiationContext(
@@ -528,7 +537,7 @@ async def negotiate(
         ctx.verdicts.append(verdicts)
         prev_round_s = time.perf_counter() - round_start
 
-        pick = _pick(valid, verdicts, r) if verdicts else None
+        pick = _pick(valid, verdicts, r, len(group.travelers)) if verdicts else None
         improved = _improved(pick.min_score if pick is not None else None, prev_round_best)
         if pick is not None and (best is None or pick.key > best.key):
             best = pick

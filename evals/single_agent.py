@@ -2,8 +2,9 @@
 
 The multi-agent negotiation is compared against this. One model call (the mediator
 model at reasoning effort "low", output_type=Itinerary) plans the trip from the
-feasible set and every traveler's private fields. If the checker rejects the plan,
-one retry is given the generic reasons; if that fails too, the result is None.
+feasible set and every traveler's private fields. If the call fails or the checker
+rejects the plan, one retry is given the reasons; if that fails too, the result is
+None.
 """
 
 from __future__ import annotations
@@ -106,7 +107,11 @@ async def _call(agent: Agent, prompt: str, usage: list[Usage]) -> Itinerary | No
             latency_ms=round((time.perf_counter() - start) * 1000),
         )
     )
-    return result.final_output_as(Itinerary, raise_if_incorrect_type=True)
+    try:
+        return result.final_output_as(Itinerary, raise_if_incorrect_type=True)
+    except TypeError as e:  # wrong output type: treat like an invalid answer
+        logger.warning("single agent returned a non-Itinerary: %r", e)
+        return None
 
 
 async def single_agent_plan(

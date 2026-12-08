@@ -18,7 +18,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_client: Any = None  # langfuse.Langfuse once initialised
+_client: Any = None  # langfuse.Langfuse once initialized
 
 
 def init_langfuse(release: str | None = None) -> None:
@@ -74,7 +74,8 @@ async def negotiation_trace(
 
     public=True makes the trace viewable by anyone with its link (graders without a
     Langfuse account). Pass it ONLY for preset scenarios: a custom group's trace holds
-    real people's private fields, and a published trace cannot be unpublished."""
+    real people's private fields, and anyone who gets the link while it is public can
+    read them."""
     if _client is None:
         yield RunTrace()
         return

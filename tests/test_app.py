@@ -164,7 +164,9 @@ def test_exception_becomes_error_event(
     monkeypatch.setattr(negotiation, "negotiate", broken)
     events, _ = _stream(client, "easy")
     assert [e["type"] for e in events] == ["error"]
-    assert "model exploded" in events[0]["payload"]["message"]
+    message = events[0]["payload"]["message"]
+    # Only the class name: the exception text could quote private values.
+    assert "RuntimeError" in message and "model exploded" not in message
 
 
 def test_timeout_and_keepalive(

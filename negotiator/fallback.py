@@ -14,7 +14,16 @@ import re
 from dataclasses import dataclass
 
 from constraints import checker
-from core.schemas import Activity, Catalog, DayPlan, FeasibleSet, GroupRequest, Itinerary, Tag
+from core.schemas import (
+    Activity,
+    Catalog,
+    DayPlan,
+    FeasibleSet,
+    GroupRequest,
+    Itinerary,
+    StayWindow,
+    Tag,
+)
 
 RATIONALE = (
     "Basic plan built by code from the checked options, not negotiated by the "
@@ -121,7 +130,7 @@ def fallback_itinerary(
     for dest_id, fd in feasible.destinations.items():
         dest = catalog.destination(dest_id)
         # One window per nights value: the earliest start.
-        by_nights: dict[int, object] = {}
+        by_nights: dict[int, StayWindow] = {}
         for w in sorted(fd.windows, key=lambda w: w.start_date):
             by_nights.setdefault(w.nights, w)
         acts = [catalog.activity(a) for a in fd.activity_ids]

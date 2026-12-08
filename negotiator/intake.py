@@ -7,13 +7,14 @@ import logging
 import re
 import time
 from datetime import date
+from functools import cache
 
 from agents import Agent, Runner, RunResult
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 from pydantic import ValidationError
 
 from catalog.catalog import load_catalog
-from core.schemas import IntakeResult, Tag
+from core.schemas import Catalog, IntakeResult, Tag
 from negotiator.vertex import traveler_model_name, vertex_model, vertex_model_settings
 
 logger = logging.getLogger(__name__)
@@ -34,17 +35,29 @@ RETRY_QUESTION = (
 )
 NO_BUDGET_QUESTION = "What is the most you can spend on this trip, in US dollars?"
 
+# A figure in the text: "800", "1,500", "$1.2k", "2k".
+_FIGURE = re.compile(r"(\d[\d,]*(?:\.\d+)?)(\s?k\b)?", re.IGNORECASE)
 # Words that can carry a budget without digits ("eight hundred", "two grand").
 _NUMBER_WORDS = re.compile(
     r"\b(hundred|thousand|grand|one|two|three|four|five|six|seven|eight|nine|ten|"
     r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b",
     re.IGNORECASE,
 )
+_MONEY_WORDS = re.compile(
+    r"\$|\b(dollars?|bucks|usd|grand|budget|spend|afford|max|maximum|cap|limit|tops)\b",
+    re.IGNORECASE,
+)
+
+
+@cache
+def _catalog() -> Catalog:
+    """The app's catalog, read once: intake runs on every Read descriptions click."""
+    return load_catalog()
 
 
 def intake_instructions(name: str, today: date) -> str:
     destinations = "\n".join(
-        f"- {d.id}: {d.name}" for d in load_catalog().destinations
+        f"- {d.id}: {d.name}" for d in _catalog().destinations
     )
     tags = ", ".join(t.value for t in Tag)
     return f"""You read one traveler's own description of what they want from a group trip
@@ -106,19 +119,29 @@ def make_intake_agent(name: str, today: date) -> Agent:
     )
 
 
-def _budget_stated(text: str) -> bool:
-    """Cheap guard against an invented budget: the text must contain a number."""
-    return bool(re.search(r"\d", text) or _NUMBER_WORDS.search(text))
+def _budget_stated(text: str, budget: int) -> bool:
+    """Guard against an invented budget. True if the parsed `budget` appears in the
+    text as a figure ("800", "$1,500", "1.2k"), or the text spells an amount in words
+    next to money words ("two thousand dollars"). Digits elsewhere, such as dates,
+    don't count."""
+    for m in _FIGURE.finditer(text):
+        try:
+            value = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        if round(value * (1000 if m.group(2) else 1)) == budget:
+            return True
+    return bool(_NUMBER_WORDS.search(text) and _MONEY_WORDS.search(text))
 
 
 def _clean(result: IntakeResult, name: str, text: str) -> IntakeResult:
     """Force the given name, keep only catalog destination ids, and refuse a budget
-    when the text has no number in it at all."""
+    the text doesn't state (see _budget_stated)."""
     if result.parsed is None:
         return result
-    if not _budget_stated(text):
+    if not _budget_stated(text, result.parsed.budget_max_usd):
         return IntakeResult(questions=[NO_BUDGET_QUESTION])
-    known = {d.id for d in load_catalog().destinations}
+    known = {d.id for d in _catalog().destinations}
     parsed = result.parsed.model_copy(update={
         "name": name,
         "dealbreaker_destination_ids": [
@@ -195,6 +218,9 @@ async def parse_traveler(
         return IntakeResult(questions=[RETRY_QUESTION])
     except TimeoutError:
         logger.warning("intake timed out for %s after %.0f s", name, INTAKE_TIMEOUT_S)
+        return IntakeResult(questions=[RETRY_QUESTION])
+    except Exception as e:  # noqa: BLE001  API errors: 429, LiteLLM timeouts, 5xx
+        logger.warning("intake model call failed for %s: %s", name, type(e).__name__)
         return IntakeResult(questions=[RETRY_QUESTION])
     usage = result.context_wrapper.usage
     logger.info(

@@ -6,15 +6,21 @@ import asyncio
 import logging
 import time
 
-from agents import Runner
+from agents import Agent, Runner
 
 from core.schemas import NegotiationEvent, Proposal, TravelerVerdict, Usage
 from core.state import NegotiationContext
 from negotiator.privacy import scrub_verdict
 from negotiator.traveler import make_traveler_agent
-from negotiator.vertex import model_timeout_s
 
 logger = logging.getLogger(__name__)
+
+# Per attempt (one call plus its backup). Normal traveler calls take a few seconds;
+# stalls return nothing at all, so a second identical call usually answers first.
+# Worst case per round: two attempts, about 2 x TRAVELER_CALL_TIMEOUT_S.
+TRAVELER_CALL_TIMEOUT_S = 30.0
+# None turns hedging off.
+TRAVELER_HEDGE_AFTER_S: float | None = 12.0
 
 
 def _validated(
@@ -41,29 +47,83 @@ def _validated(
     return verdict.model_copy(update={"traveler_id": traveler_id})
 
 
-async def _call_once(
-    ctx: NegotiationContext, traveler_id: str, n_options: int
+async def _run_agent(
+    ctx: NegotiationContext, agent: Agent, traveler_id: str, n_options: int, label: str
 ) -> TravelerVerdict:
-    agent = make_traveler_agent(traveler_id)
+    """One model call, recorded in ctx.usage as `label` whatever happens (a failed or
+    cancelled call with 0 tokens)."""
     start = time.perf_counter()
-    result = await asyncio.wait_for(
-        Runner.run(agent, "Score the current proposal.", context=ctx),
-        timeout=model_timeout_s(),
-    )
-    usage = result.context_wrapper.usage
-    ctx.usage.append(
-        Usage(
-            agent=agent.name,
-            input_tokens=usage.input_tokens,
-            output_tokens=usage.output_tokens,
-            latency_ms=round((time.perf_counter() - start) * 1000),
+
+    def record(input_tokens: int = 0, output_tokens: int = 0) -> None:
+        ctx.usage.append(
+            Usage(
+                agent=label,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                latency_ms=round((time.perf_counter() - start) * 1000),
+            )
         )
-    )
+
+    try:
+        result = await Runner.run(agent, "Score the current proposal.", context=ctx)
+    except BaseException:  # failed, timed out, or lost the race to the backup call
+        record()
+        raise
+    usage = result.context_wrapper.usage
+    record(usage.input_tokens, usage.output_tokens)
     verdict = result.final_output_as(TravelerVerdict, raise_if_incorrect_type=True)
     # Scrub before the verdict is stored, emitted or shown to the mediator.
     return scrub_verdict(
         _validated(verdict, traveler_id, n_options), ctx.group.traveler(traveler_id)
     )
+
+
+async def _call_once(
+    ctx: NegotiationContext, traveler_id: str, n_options: int
+) -> TravelerVerdict:
+    """One attempt: a call, plus an identical backup call (recorded as
+    "traveler:<id>[hedge]") if the first has not answered after
+    TRAVELER_HEDGE_AFTER_S. The first valid answer wins and the other call is
+    cancelled. Raises TimeoutError TRAVELER_CALL_TIMEOUT_S after the first call
+    started, or the last call's error if every call failed. A call that fails before
+    the hedge point is not hedged (the retry in _call_with_retry handles it)."""
+    agent = make_traveler_agent(traveler_id)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + TRAVELER_CALL_TIMEOUT_S
+    hedge_at = (
+        None if TRAVELER_HEDGE_AFTER_S is None else loop.time() + TRAVELER_HEDGE_AFTER_S
+    )
+    tasks = {
+        asyncio.create_task(_run_agent(ctx, agent, traveler_id, n_options, agent.name))
+    }
+    error: BaseException | None = None
+    try:
+        while tasks:
+            wake = deadline if hedge_at is None else min(deadline, hedge_at)
+            done, _ = await asyncio.wait(
+                tasks, timeout=max(0.0, wake - loop.time()),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in done:
+                tasks.discard(task)
+                if task.exception() is None:
+                    return task.result()
+                error = task.exception()
+            if loop.time() >= deadline and tasks:
+                raise TimeoutError(f"no answer after {TRAVELER_CALL_TIMEOUT_S} s")
+            if hedge_at is not None and loop.time() >= hedge_at:
+                hedge_at = None
+                if tasks:  # the first call is still waiting
+                    logger.info("traveler %s: no answer yet, hedging", traveler_id)
+                    tasks.add(asyncio.create_task(_run_agent(
+                        ctx, agent, traveler_id, n_options, f"{agent.name}[hedge]"
+                    )))
+        assert error is not None
+        raise error
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _call_with_retry(

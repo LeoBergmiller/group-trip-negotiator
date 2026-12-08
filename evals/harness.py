@@ -6,8 +6,11 @@ Real model calls. Run by hand, not in pytest:
     uv run python evals/harness.py run --suite single --k 3
     uv run python evals/harness.py run --suite intake
     uv run python evals/harness.py summarize
+    uv run python evals/harness.py run --suite main --k 3 --tag v2   # a variant
+    uv run python evals/harness.py summarize --compare main main_v2
 
-Each run appends one JSON line to evals/results/<suite>.jsonl; (group, run) pairs
+Each run appends one JSON line to evals/results/<suite>.jsonl (<suite>_<tag>.jsonl
+with --tag); (group, run) pairs
 already in the file are skipped, so an interrupted run resumes where it stopped.
 """
 
@@ -560,11 +563,12 @@ async def intake_run(row: Row, traveler_index: int, today: date) -> dict[str, An
     wall_s = time.perf_counter() - start
     logs = _capture.pop(_RUN_ID.get() or "")
     tokens_in = tokens_out = 0
-    for r in logs:  # "intake latency=%dms in=%d out=%d parsed=%s"
+    for r in logs:  # parse_traveler's "intake latency=%dms in=%d out=%d ..." line
         if (
             r.levelno < logging.WARNING
+            and str(r.msg).startswith("intake latency=")
             and isinstance(r.args, tuple)
-            and len(r.args) == 4
+            and len(r.args) >= 3
         ):
             tokens_in, tokens_out = r.args[1], r.args[2]
     usage = [

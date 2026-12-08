@@ -32,11 +32,13 @@ DEFAULT_STEP_S = 1.0
 
 
 def _days(activities: list[Activity], nights: int) -> list[DayPlan]:
-    """Pack activities into days: one full_day alone, or up to two half_days."""
+    """Pack activities into days 0..nights (arrival to departure, as the mediator
+    plans them): one full_day alone, or up to two half_days."""
+    n_days = nights + 1
     days: list[DayPlan] = []
     half: list[str] = []
     for a in activities:
-        if len(days) >= nights:
+        if len(days) >= n_days:
             break
         if a.duration == "full_day":
             days.append(DayPlan(day_index=len(days), activity_ids=[a.id]))
@@ -45,7 +47,7 @@ def _days(activities: list[Activity], nights: int) -> list[DayPlan]:
             if len(half) == 2:
                 days.append(DayPlan(day_index=len(days), activity_ids=half))
                 half = []
-    if half and len(days) < nights:
+    if half and len(days) < n_days:
         days.append(DayPlan(day_index=len(days), activity_ids=half))
     return days
 

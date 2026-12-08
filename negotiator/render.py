@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from core.schemas import Activity, Catalog, FeasibleSet, Itinerary, Lodging
 from constraints.checker import lodging_share
+from core.schemas import Activity, Catalog, FeasibleSet, Itinerary, Lodging
 
 
 def activity_line(a: Activity) -> str:

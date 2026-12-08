@@ -260,6 +260,7 @@
     <div class="nights">Trip length: <input type="number" id="nights-min" min="1" max="14" value="2"> to
       <input type="number" id="nights-max" min="1" max="14" value="4"> nights</div>
     <div id="custom-travelers"></div>
+    <div id="custom-problems"></div>
     <p>
       <button class="secondary" id="add-traveler">+ Add traveler</button>
       <button id="parse">Read descriptions</button>
@@ -333,11 +334,12 @@
 
 <script>
 /* Event payloads this page expects (core/schemas.py):
-   round_start: {round}       proposal: {round, options: Itinerary[], rejected?: [{itinerary, violations: str[]}]}
-   verdict: TravelerVerdict   critic: CriticReport        clarification: any object
+   round_start: {round, effort}   proposal: {round, effort, options: Itinerary[], rejected?: [{itinerary, violations: str[]}]}
+   verdict: TravelerVerdict   critic: CriticReport        clarification: any object (not sent today)
    error: {message} (may be non-fatal: the run continues until "final" or the stream ends)
    final: NegotiationResult, plus stop_reason (str), outcome ({kind, message}, set by app.py),
-          and optional binding_constraint (str), trace_url (str) and fake (bool).
+          and optional binding_constraint (str), negotiated (false) and fallback_note (str)
+          for a code-built plan, trace_url (str) and fake (bool).
    Budget/dealbreaker reasons arrive already scrubbed by the server (constraints/public_text.py). */
 
 const state = { scenarios: [], catalog: null, selected: null, running: false, timer: null,
@@ -604,8 +606,9 @@ function finish(result) {
 }
 
 // The timeline and summary belong to the tab that started the run: other tabs
-// hide them, and switching back shows them again. While a run is going, its
-// status line stays visible on every tab, so a disabled Run button is explained.
+// hide them, and switching back shows them again (until a run starts on another
+// tab, which replaces them). While a run is going, its status line stays visible
+// on every tab, so a disabled Run button is explained.
 function showRunArea() {
   const mine = state.runMode === state.mode;
   $("timeline").classList.toggle("other-mode", !mine);
@@ -889,14 +892,12 @@ function buildGroup() {
     problems.push(...out.problems);
     return out.payload;
   });
-  if (problems.length) {
-    state.runMode = "custom";
-    $("summary").classList.add("hidden");
-    showRunArea();
-    $("timeline").replaceChildren(el("div", { class: "banner error" }, "Please fix: ",
-      el("ul", {}, problems.map((x) => el("li", {}, x)))));
-    return null;
-  }
+  // Shown in the custom panel, not the shared timeline, so another tab's results stay.
+  $("custom-problems").replaceChildren(problems.length
+    ? el("div", { class: "banner error" }, "Please fix: ",
+        el("ul", {}, problems.map((x) => el("li", {}, x))))
+    : "");
+  if (problems.length) return null;
   return { travelers, nights_min: nightsMin, nights_max: nightsMax };
 }
 
