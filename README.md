@@ -85,6 +85,21 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
    with "No full agreement, showing the fairest option checked."
    Custom-group traces are private: their **View trace** link needs a Langfuse login.
 
+## Trip room: each friend on their own laptop
+
+Not a grader task: this is for planning a real trip with friends.
+
+1. Open the **Trip room** tab, choose the trip length and click **Create a trip room**.
+2. Send the link to your group. Each person opens it, describes their trip, clicks **Read my
+   description**, checks their card and clicks **Save to the room**. The others only see who
+   has joined, never anyone's budget or dealbreakers.
+3. When everyone shows **✓ ready**, the host clicks **Run negotiation**. Everyone watches the
+   same rounds live; anyone who opens the link afterwards sees the run replayed.
+
+Everyone needs a Columbia Google account to open the site. Rooms live in the server's memory
+(`rooms/store.py`), so the service runs with at most one instance, and a room disappears after
+6 hours, after a redeploy, or when an idle instance shuts down.
+
 ## Concepts and where they are used
 
 | Concept | Files | How it's used |
@@ -92,7 +107,7 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
 | Structured output | `core/schemas.py`; `output_type` in `negotiator/mediator.py`, `negotiator/traveler.py`, `negotiator/intake.py` | Every agent returns a typed Pydantic model (`Proposal`, `TravelerVerdict`, `IntakeResult`), validated before code uses it. |
 | RunContext / State | `core/state.py`, `negotiator/negotiation.py`, `negotiator/fanout.py` | One `NegotiationContext` per run holds the group, catalog, feasible set, every round's proposals, verdicts and critic reports, and token use. It's passed to each agent as `Runner.run(..., context=ctx)`. |
 | Dynamic instructions | `negotiator/mediator.py` (`mediator_instructions`), `negotiator/traveler.py` (`traveler_instructions`) | Instructions are functions of the run context, rebuilt every round. The mediator sees the last round's scores and rejected options; each traveler sees only their own profile through `visible_profile`. |
-| Human-in-the-loop approval | `static/index.html`, `app.py` (`POST /api/intake`), `negotiator/intake.py` | Free text becomes a draft profile. The person checks and edits it on a confirm card, and chooses what's private, before any negotiation runs. |
+| Human-in-the-loop approval | `static/index.html`, `app.py` (`POST /api/intake`, `/api/rooms`), `negotiator/intake.py`, `rooms/store.py` | Free text becomes a draft profile. The person checks and edits it on a confirm card, and chooses what's private, before any negotiation runs. In a trip room each person confirms their own card on their own device. |
 | Parallel fan-out | `negotiator/fanout.py` | All travelers score a proposal at the same time (one asyncio task each, one retry). Each verdict streams to the page as it finishes. |
 | Generator / Critic | `negotiator/mediator.py`, `constraints/checker.py`, `negotiator/negotiation.py` | The mediator generates options. The deterministic checker critiques every one, and a "critic" event reports pass or revise with privacy-safe reasons. Rejected options are fed back as "do not propose again". |
 | Dynamic reasoning effort | `negotiator/reasoning.py`, `negotiator/vertex.py` | The mediator runs at "low" effort, rising to "medium" only when the last round went badly (best minimum score below 4, or every option rejected). |
