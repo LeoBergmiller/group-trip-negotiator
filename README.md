@@ -17,14 +17,14 @@ If a model call stalls, the app retries it, so an occasional run takes longer th
 ranges, but it still ends with a result.
 
 ### 1. Impossible: stopped by code, no model calls
-1. On the **Preset groups** tab, click **Impossible: no shared dates**.
+1. On the **Demo groups** tab, click **Impossible: no shared dates**.
 2. Click **Run negotiation**.
 
 **You should see:** in about 1 s or less (0.2–1.0 s measured), a gray banner: "No trip is
 possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 model calls**.
 
 ### 2. Conflict: a real negotiation
-1. On the **Preset groups** tab, click **Conflict: four different trips**.
+1. On the **Demo groups** tab, click **Conflict: four different trips**.
 2. Click **Run negotiation**.
 
 **You should see** (36–58 s measured: 2–3 rounds, 10–15 model calls, 23k–35k tokens):
