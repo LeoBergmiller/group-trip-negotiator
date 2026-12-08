@@ -82,10 +82,11 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
    stays disabled.
 3. Click **Run negotiation**.
 
-   **You should see:** the same live timeline as task 2, ending in a final itinerary (21–35 s
-   measured: 2–3 rounds, 8–10 model calls, 20k–27k tokens). The destination varies between
-   runs: in our latest runs it was San Juan twice (**"Everyone agreed."** in round 2) and
-   Miami once ("No full agreement, showing the fairest option checked.").
+   **You should see:** the same live timeline as task 2, ending in a final itinerary (20–61 s
+   measured: 2–3 rounds, 8–10 model calls, 18k–27k tokens). The destination varies between
+   runs: in our latest 9 runs it was Hudson Valley 3 times, San Juan 4 times and Miami
+   twice. Most runs end with **"Everyone agreed."**; some end with "No full agreement,
+   showing the fairest option checked."
    Custom-group traces are private: their **View trace** link needs a Langfuse login.
 
 ## Trip room: each friend on their own laptop
