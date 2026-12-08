@@ -4,6 +4,7 @@ No real model calls: Runner.run is monkeypatched."""
 import asyncio
 import json
 import re
+import time
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -79,6 +80,71 @@ def test_model_failures_become_a_question(monkeypatch, exc) -> None:
 def test_empty_text_asks_without_model(monkeypatch) -> None:
     _fake_runner(monkeypatch, exc=AssertionError("must not call the model"))
     assert asyncio.run(intake.parse_traveler("Dana", "   ")).questions
+
+
+# ---------------------------------------------------------------- hedging
+
+
+def _scripted_runner(monkeypatch, script, hedge=0.05, timeout=0.5):
+    """script[i] = (delay_s, output or exception) for the i-th call."""
+    monkeypatch.setattr(intake, "INTAKE_HEDGE_AFTER_S", hedge)
+    monkeypatch.setattr(intake, "INTAKE_TIMEOUT_S", timeout)
+    calls: list[str] = []
+
+    async def run(agent, text, **kw):
+        delay, out = script[len(calls)]
+        calls.append(agent.name)
+        await asyncio.sleep(delay)
+        if isinstance(out, BaseException):
+            raise out
+        return SimpleNamespace(
+            final_output_as=lambda cls, raise_if_incorrect_type=False: out,
+            context_wrapper=SimpleNamespace(
+                usage=SimpleNamespace(input_tokens=1, output_tokens=1)
+            ),
+        )
+
+    monkeypatch.setattr(intake.Runner, "run", run)
+    return calls
+
+
+def _parse():
+    return asyncio.run(intake.parse_traveler("Dana", "$800, March 1-7", today=TODAY))
+
+
+def test_hedge_answers_when_first_call_stalls(monkeypatch) -> None:
+    calls = _scripted_runner(monkeypatch, [(10, IntakeResult(parsed=_parsed())),
+                                           (0.01, IntakeResult(parsed=_parsed()))])
+    r = _parse()
+    assert r.parsed is not None and calls == ["intake", "intake-hedge"]
+
+
+def test_no_hedge_when_first_call_is_fast(monkeypatch) -> None:
+    calls = _scripted_runner(monkeypatch, [(0.0, IntakeResult(parsed=_parsed()))])
+    assert _parse().parsed is not None and calls == ["intake"]
+
+
+def test_fast_error_is_not_hedged(monkeypatch) -> None:
+    calls = _scripted_runner(monkeypatch, [(0.0, ModelBehaviorError("bad json"))])
+    assert _parse().questions == [intake.RETRY_QUESTION] and calls == ["intake"]
+
+
+def test_first_errors_after_hedge_started_hedge_still_wins(monkeypatch) -> None:
+    calls = _scripted_runner(monkeypatch, [(0.1, ModelBehaviorError("bad json")),
+                                           (0.2, IntakeResult(parsed=_parsed()))])
+    assert _parse().parsed is not None and len(calls) == 2
+
+
+def test_both_stall_times_out_at_the_overall_limit(monkeypatch) -> None:
+    calls = _scripted_runner(monkeypatch, [(10, None), (10, None)], timeout=0.3)
+    t0 = time.perf_counter()
+    assert _parse().questions == [intake.RETRY_QUESTION]
+    assert len(calls) == 2 and time.perf_counter() - t0 < 1.0
+
+
+def test_hedging_can_be_turned_off(monkeypatch) -> None:
+    calls = _scripted_runner(monkeypatch, [(10, None)], hedge=None, timeout=0.2)
+    assert _parse().questions == [intake.RETRY_QUESTION] and calls == ["intake"]
 
 
 # ---------------------------------------------------------------- endpoints

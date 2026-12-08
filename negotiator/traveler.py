@@ -59,7 +59,8 @@ def traveler_instructions(ctx: NegotiationContext, traveler_id: str) -> str:
     lines += [
         "",
         "Score every option from 0 to 10 for this traveler, one OptionScore per option "
-        "with option_index matching the numbers above. 6 means you would accept it; "
+        "with option_index matching the numbers above (option_index is the option's "
+        "number, never its score). 6 means you would accept it; "
         "below 6 means you would not. List concrete objections per option.",
         "In concessions, list what you are willing to give up to reach agreement.",
         "Your objections and concessions are shown to the mediator. Do not state your "

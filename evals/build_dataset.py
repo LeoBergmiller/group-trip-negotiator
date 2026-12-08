@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))  # run as a script from evals/; packages live at t
 
 from catalog.catalog import load_catalog
 from core.schemas import Catalog
+from evals import EVAL_CATALOG
 from evals.baselines import random_feasible
 from evals.oracle import best_maxmin
 from evals.satisfaction import group_scores
@@ -74,7 +75,7 @@ def build_row(seed: int, size: int, catalog: Catalog) -> tuple[dict, dict]:
 
 
 def main() -> None:
-    catalog = load_catalog()
+    catalog = load_catalog(str(EVAL_CATALOG))
     rows, stats = [], []
     for k in range(N_GROUPS):
         row, st = build_row(SEED_BASE + k, SIZES[k % len(SIZES)], catalog)
