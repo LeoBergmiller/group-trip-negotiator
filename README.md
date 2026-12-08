@@ -11,18 +11,19 @@ Every venue, price and date comes from a curated catalog.
 
 ## Grader tasks
 
-Times below are ranges from 3 runs of each task with real model calls to Vertex AI
-Gemini 3.5 Flash and Flash-Lite (task 1 on the live site; tasks 2 and 3 re-measured with
-the current negotiation code). Model latency varies, so expect some spread.
-If a model call stalls, the app retries it, so an occasional run takes longer than these
-ranges, but it still ends with a result.
+Times below are measured ranges with real model calls to Vertex AI Gemini 3.5 Flash and
+Flash-Lite (task 1 from 3 runs on the live site; tasks 2 and 3 from repeated local runs of
+the current code and 8-destination catalog). Model latency varies, so expect some spread.
+If a model call stalls, the app sends a second identical call and retries if needed, so an
+occasional run takes longer than these ranges, but it still ends with a result.
 
 ### 1. Impossible: stopped by code, no model calls
 1. On the **Demo groups** tab, click **Impossible: no shared dates**.
 2. Click **Run negotiation**.
 
 **You should see:** in about 1 s or less (0.2–1.0 s measured), a gray banner: "No trip is
-possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summary row shows **0 rounds and 0 model calls**.
+possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summary row shows
+**0 rounds and 0 model calls**.
 
 ### 2. Conflict: a real negotiation
 1. On the **Demo groups** tab, click **Conflict: four different trips**.

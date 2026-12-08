@@ -99,7 +99,9 @@ def _scripted_runner(monkeypatch, script, hedge=0.05, timeout=0.5):
             raise out
         return SimpleNamespace(
             final_output_as=lambda cls, raise_if_incorrect_type=False: out,
-            context_wrapper=SimpleNamespace(usage=SimpleNamespace(input_tokens=1, output_tokens=1)),
+            context_wrapper=SimpleNamespace(
+                usage=SimpleNamespace(input_tokens=1, output_tokens=1)
+            ),
         )
 
     monkeypatch.setattr(intake.Runner, "run", run)

@@ -8,7 +8,7 @@ import re
 import time
 from datetime import date
 
-from agents import Agent, Runner
+from agents import Agent, Runner, RunResult
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 from pydantic import ValidationError
 
@@ -18,12 +18,13 @@ from negotiator.vertex import traveler_model_name, vertex_model, vertex_model_se
 
 logger = logging.getLogger(__name__)
 
-# Measured Dec 2026: 6.6-10.8 s per call, and the grader's "Theo" text timed out
-# at 15 s in 5 of 6 tries, so 15 s cut off calls that would have succeeded.
+# Measured Dec 2026: calls took 6.6-10.8 s on one day and about 1 s on another,
+# and the grader's "Theo" text timed out at 15 s in 5 of 6 tries. 30 s is the
+# limit for the whole parse, hedge included.
 INTAKE_TIMEOUT_S = 30.0
-# Most calls answer in about 1 s, but some hang for 12-30 s (Dec 2026). If the
-# first call is still waiting after this long, an identical second call is
-# started and the first good answer wins. Both stay inside INTAKE_TIMEOUT_S.
+# Some calls hang for 12-30 s. If the first call has not answered after this
+# long, an identical second call starts and the first good answer wins.
+# None turns hedging off.
 INTAKE_HEDGE_AFTER_S: float | None = 5.0
 MAX_TEXT_CHARS = 2000
 
@@ -127,7 +128,7 @@ def _clean(result: IntakeResult, name: str, text: str) -> IntakeResult:
     return IntakeResult(parsed=parsed)
 
 
-async def _hedged_run(agent: Agent, text: str) -> tuple[object, bool]:
+async def _hedged_run(agent: Agent, text: str) -> tuple[RunResult, bool]:
     """Runner.run with a hedge: returns (result, came_from_hedge).
 
     Raises TimeoutError at INTAKE_TIMEOUT_S, or the last call's error if every
@@ -173,8 +174,9 @@ async def parse_traveler(
 
     Called by the UI (once per traveler, before negotiation) and by the intake
     evals. One model call (two if the first stalls) with output_type=IntakeResult,
-    cut off at INTAKE_TIMEOUT_S. Sees only this traveler's own text: must never receive another traveler's input,
-    and must never guess a budget or dates that were not stated (ask instead).
+    cut off at INTAKE_TIMEOUT_S. Sees only this traveler's own text: must never
+    receive another traveler's input, and must never guess a budget or dates that
+    were not stated (ask instead).
     `today` defaults to the real date; evals pin it so relative dates are stable.
     """
     name, text = name.strip(), text.strip()[:MAX_TEXT_CHARS]
@@ -186,7 +188,7 @@ async def parse_traveler(
     start = time.perf_counter()
     try:
         result, hedged = await _hedged_run(agent, text)
-        out =result.final_output_as(IntakeResult, raise_if_incorrect_type=True)
+        out = result.final_output_as(IntakeResult, raise_if_incorrect_type=True)
     except (ModelBehaviorError, MaxTurnsExceeded, ValidationError, TypeError) as e:
         # Bad or schema-invalid output (incl. IntakeResult's exactly-one rule).
         logger.warning("intake failed for %s: %r", name, e)

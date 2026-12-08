@@ -924,7 +924,6 @@ async def test_earlier_round_hang_is_still_retried(monkeypatch, sleeps) -> None:
     assert _stop_reason(events) == "agreed"
 
 
-
 # ------------------------------------------------------- hedged mediator calls
 
 

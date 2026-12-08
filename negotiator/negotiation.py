@@ -129,7 +129,9 @@ def _is_timeout(e: BaseException) -> bool:
     return isinstance(e, TimeoutError) or type(e).__name__ in ("Timeout", "APITimeoutError")
 
 
-def _usage(agent_name: str, start: float, input_tokens: int = 0, output_tokens: int = 0) -> Usage:
+def _usage(
+    agent_name: str, start: float, input_tokens: int = 0, output_tokens: int = 0
+) -> Usage:
     return Usage(
         agent=agent_name, input_tokens=input_tokens, output_tokens=output_tokens,
         latency_ms=round((time.perf_counter() - start) * 1000),
@@ -229,9 +231,12 @@ async def _propose(
       effort, unless retry_timeout is False (final round with a valid option in hand);
     - any other failure (bad output, model error): retry once.
     No retry starts after `deadline` (a time.perf_counter() value).
+    Each attempt is hedged (_hedged_mediator_call), so an attempt where both calls
+    stall ends after about 1.67 x its timeout (50 s at low effort).
 
-    Every attempt goes into ctx.usage: "mediator[low]", "mediator[low,retry]", and
-    failed calls with 0 tokens. Each failure is logged with its exception class and
+    Every call goes into ctx.usage: "mediator[low]", "mediator[low,hedge]",
+    "mediator[low,retry]", "mediator[low,retry,hedge]", and failed or cancelled calls
+    with 0 tokens. Each failure is logged with its exception class and
     whether any tokens came back, so a 429 can be told from a hang.
 
     Returns None (after an "error" event) if it gives up on a non-timeout failure;
@@ -366,18 +371,19 @@ async def negotiate(
     NegotiationEvent for every step. A new round starts only if elapsed time plus
     the previous round's duration fits in `time_budget_s`. Agreement (best min score
     so far >= ACCEPT_MIN_SCORE) ends the run only from round MIN_ROUNDS_TO_AGREE on,
-    and a run that stops early with such an option in hand counts as agreed. From round 2 on, if the
-    round's best min score is not higher than the previous round's, it stops early.
+    and a run that stops early with such an option in hand counts as agreed. From
+    round 2 on, if the round's best min score is not higher than the previous
+    round's, it stops early.
     Whenever it stops without agreement (time, max_rounds, no improvement, mediator
     timeout or failure) it returns the best checked option so far with
     deadlock=True. If no round produced a checker-valid option at all, it returns a
     code-built plan (negotiator.fallback, no model calls) with stop_reason
     "fallback", negotiated=False and a fallback_note. The final event carries
     "stop_reason": agreed | no_improvement | max_rounds | time (budget or mediator
-    timeout) | infeasible | error (mediator failed after retries) | fallback. Must never put another traveler's private
-    fields in any prompt or event: build every profile view with
-    core.state.visible_profile. Every model call's tokens and latency go into
-    `usage`.
+    timeout) | infeasible | error (mediator failed after retries) | fallback. Must
+    never put another traveler's private fields in any prompt or event: build every
+    profile view with core.state.visible_profile. Every model call's tokens and
+    latency go into `usage`.
 
     Per round: "round_start"; "proposal" with only the options that passed the
     checker in "options" (verdict option_index values refer to these), "rejected"
