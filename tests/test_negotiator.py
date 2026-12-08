@@ -755,10 +755,13 @@ class _RateLimitError(Exception):
     status_code = 429
 
 
-def _short_timeouts(monkeypatch, s: float = 0.1) -> None:
-    """Every mediator call times out after `s` seconds, whatever its effort."""
+def _short_timeouts(monkeypatch, s: float = 0.1, hedge: float | None = None) -> None:
+    """Every mediator call times out after `s` seconds, whatever its effort.
+    Hedging is off unless `hedge` (a fraction of `s`) is given, so the retry tests
+    count only the calls they script."""
     monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_S", s)
     monkeypatch.setattr(negotiation, "MEDIATOR_TIMEOUT_MEDIUM_S", s)
+    monkeypatch.setattr(negotiation, "MEDIATOR_HEDGE_AFTER_FRACTION", hedge)
 
 
 class ScriptedMediator(FakeRunner):
@@ -920,3 +923,72 @@ async def test_earlier_round_hang_is_still_retried(monkeypatch, sleeps) -> None:
     assert runner.mediator_calls == 3 and sleeps == [0]
     assert _stop_reason(events) == "agreed"
 
+
+
+# ------------------------------------------------------- hedged mediator calls
+
+
+@sync
+async def test_hedge_answers_when_first_call_stalls(monkeypatch, sleeps) -> None:
+    _short_timeouts(monkeypatch, s=0.3, hedge=0.3)  # hedge starts after 0.09 s
+    runner = ScriptedMediator({1: {"ana": 7, "ben": 7, "cat": 7}}, {1: "hang"})
+    result, events = await _run(monkeypatch, runner, max_rounds=1)
+    assert runner.mediator_calls == 2
+    assert _stop_reason(events) == "agreed" and result.itinerary == _montreal()
+    assert not any(e.type == "error" for e in events)  # the user never sees the stall
+    stalled, hedge = (
+        [u for u in result.usage if u.agent == name][0]
+        for name in ("mediator[low]", "mediator[low,hedge]")
+    )
+    assert stalled.output_tokens == 0 and stalled.latency_ms >= 80  # cancelled, counted
+    assert hedge.output_tokens > 0
+    assert sleeps == []  # no retry was needed
+
+
+@sync
+async def test_hedge_both_stall_then_retry_is_hedged_too(monkeypatch, sleeps) -> None:
+    _short_timeouts(monkeypatch, s=0.1, hedge=0.5)
+    runner = ScriptedMediator({}, {1: "hang", 2: "hang", 3: "hang", 4: "hang"})
+    result, events = await _run(monkeypatch, runner)
+    assert runner.mediator_calls == 4
+    assert sorted(_mediator_usage(result)) == sorted([
+        "mediator[low]", "mediator[low,hedge]",
+        "mediator[low,retry]", "mediator[low,retry,hedge]",
+    ])
+    errors = [e.payload["message"] for e in events if e.type == "error"]
+    assert len(errors) == 1 and "timed out" in errors[0] and "(2 attempts)" in errors[0]
+    assert _stop_reason(events) == "fallback"
+
+
+@sync
+async def test_no_hedge_when_first_call_answers_or_fails_fast(monkeypatch, sleeps) -> None:
+    _short_timeouts(monkeypatch, s=0.3, hedge=0.3)
+    ok = FakeRunner({1: {"ana": 7, "ben": 7, "cat": 7}})
+    result, _ = await _run(monkeypatch, ok, max_rounds=1)
+    assert not any(",hedge" in a for a in _mediator_usage(result))
+
+    boom = ScriptedMediator({1: {"ana": 7, "ben": 7, "cat": 7}}, {1: "boom"})
+    result, events = await _run(monkeypatch, boom, max_rounds=1)
+    assert _mediator_usage(result) == ["mediator[low]", "mediator[low,retry]"]
+    assert _stop_reason(events) == "agreed"
+
+
+def test_misnumbered_scores_are_renumbered_in_order() -> None:
+    from core.schemas import OptionScore, TravelerVerdict
+    from negotiator.fanout import _validated
+
+    def verdict(*indexes: int) -> TravelerVerdict:
+        return TravelerVerdict(
+            traveler_id="x", concessions=[],
+            scores=[OptionScore(option_index=i, score=s, objections=[])
+                    for i, s in zip(indexes, (3, 9, 5))],
+        )
+
+    fixed = _validated(verdict(0, 9), "ana", 2)  # seen live: score copied into index
+    assert [(s.option_index, s.score) for s in fixed.scores] == [(0, 3), (1, 9)]
+    assert fixed.traveler_id == "ana"
+    assert _validated(verdict(1, 0), "ana", 2).scores[0].option_index == 1  # valid: kept
+    with pytest.raises(ValueError, match="one score per option"):
+        _validated(verdict(0, 1, 2), "ana", 2)  # wrong count: still rejected
+    with pytest.raises(ValueError, match="one score per option"):
+        _validated(verdict(0), "ana", 2)
