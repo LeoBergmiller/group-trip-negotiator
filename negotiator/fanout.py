@@ -20,12 +20,24 @@ logger = logging.getLogger(__name__)
 def _validated(
     verdict: TravelerVerdict, traveler_id: str, n_options: int
 ) -> TravelerVerdict:
-    """Force the real traveler_id; require exactly one score per option."""
+    """Force the real traveler_id; require exactly one score per option.
+
+    If there is one score per option but the option_index values are wrong (seen:
+    [0, 9] for 2 options, the score copied into the index), they are renumbered
+    in the order given, which is the order the options were listed in."""
     indexes = sorted(s.option_index for s in verdict.scores)
     if indexes != list(range(n_options)):
-        raise ValueError(
-            f"expected one score per option 0..{n_options - 1}, got {indexes}"
+        if len(verdict.scores) != n_options:
+            raise ValueError(
+                f"expected one score per option 0..{n_options - 1}, got {indexes}"
+            )
+        logger.warning(
+            "traveler %s: option_index %s renumbered 0..%d in order",
+            traveler_id, [s.option_index for s in verdict.scores], n_options - 1,
         )
+        verdict = verdict.model_copy(update={"scores": [
+            s.model_copy(update={"option_index": i}) for i, s in enumerate(verdict.scores)
+        ]})
     return verdict.model_copy(update={"traveler_id": traveler_id})
 
 

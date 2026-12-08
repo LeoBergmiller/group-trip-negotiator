@@ -45,6 +45,10 @@ ACCEPT_MIN_SCORE = 6
 MIN_ROUNDS_TO_AGREE = 2
 MEDIATOR_TIMEOUT_S = MEDIATOR_CALL_TIMEOUT_S  # per call at low effort (30 s)
 MEDIATOR_TIMEOUT_MEDIUM_S = MEDIATOR_CALL_TIMEOUT_MEDIUM_S  # medium/high effort (40 s)
+# Hedged call: if the mediator has not answered after this fraction of its timeout
+# (20 s at low effort), a second identical call starts and the first answer wins.
+# Stalls return no tokens at all; normal calls take 13-18 s. None turns hedging off.
+MEDIATOR_HEDGE_AFTER_FRACTION: float | None = 2 / 3
 # Waits before the 1st and 2nd retry after a rate limit (429).
 RATE_LIMIT_BACKOFF_S = (3, 8)
 # One check_options call, one optional re-check, the answer, and one spare turn.
@@ -87,6 +91,14 @@ class _MediatorTimeout(Exception):
     pass
 
 
+class _CallFailed(Exception):
+    """One mediator call failed; `error` is the original exception."""
+
+    def __init__(self, error: BaseException, tokens_back: bool) -> None:
+        super().__init__(repr(error))
+        self.error, self.tokens_back = error, tokens_back
+
+
 async def _emit(ctx: NegotiationContext, type_: str, payload: dict[str, Any]) -> None:
     await ctx.emit(
         NegotiationEvent(type=type_, round=ctx.round, payload=payload, ts=time.time())
@@ -115,6 +127,90 @@ def _call_timeout_s(effort: str | None) -> float:
 
 def _is_timeout(e: BaseException) -> bool:
     return isinstance(e, TimeoutError) or type(e).__name__ in ("Timeout", "APITimeoutError")
+
+
+def _usage(agent_name: str, start: float, input_tokens: int = 0, output_tokens: int = 0) -> Usage:
+    return Usage(
+        agent=agent_name, input_tokens=input_tokens, output_tokens=output_tokens,
+        latency_ms=round((time.perf_counter() - start) * 1000),
+    )
+
+
+async def _mediator_call(ctx: NegotiationContext, agent: Any) -> Proposal:
+    """One mediator call, recorded in ctx.usage whatever happens (a failed or
+    cancelled call with 0 tokens). Raises _CallFailed on any failure."""
+    start = time.perf_counter()
+    try:
+        result = await Runner.run(
+            agent,
+            f"Propose options for round {ctx.round}.",
+            context=ctx,
+            max_turns=MEDIATOR_MAX_TURNS,
+        )
+    except asyncio.CancelledError:  # lost a hedged race, or the attempt timed out
+        ctx.usage.append(_usage(agent.name, start))
+        raise
+    except Exception as e:  # noqa: BLE001
+        ctx.usage.append(_usage(agent.name, start))
+        # ModelBehaviorError: the model did answer, but not with valid output.
+        raise _CallFailed(e, isinstance(e, ModelBehaviorError)) from e
+    usage = result.context_wrapper.usage
+    ctx.usage.append(_usage(agent.name, start, usage.input_tokens, usage.output_tokens))
+    try:
+        return result.final_output_as(Proposal, raise_if_incorrect_type=True)
+    except Exception as e:  # noqa: BLE001
+        raise _CallFailed(e, usage.output_tokens > 0) from e
+
+
+async def _hedged_mediator_call(
+    ctx: NegotiationContext, agent: Any, call_timeout: float
+) -> Proposal:
+    """`agent`'s call, plus an identical one (named "...,hedge]") if the first has
+    not answered after MEDIATOR_HEDGE_AFTER_FRACTION * call_timeout. The first
+    valid answer wins and the other call is cancelled. Each call gets call_timeout;
+    raises _CallFailed (TimeoutError inside) if neither answers in time, else the
+    failure of the last call to fail."""
+    first = asyncio.create_task(_mediator_call(ctx, agent))
+    tasks = [first]
+    start = time.perf_counter()
+    hedge_after = (
+        call_timeout * MEDIATOR_HEDGE_AFTER_FRACTION
+        if MEDIATOR_HEDGE_AFTER_FRACTION is not None
+        else call_timeout
+    )
+    try:
+        await asyncio.wait(tasks, timeout=hedge_after)
+        if not first.done() and MEDIATOR_HEDGE_AFTER_FRACTION is not None:
+            logger.info("mediator %s: no answer after %.0fs, hedging", agent.name, hedge_after)
+            hedge = agent.clone(name=agent.name[:-1] + ",hedge]")
+            tasks.append(asyncio.create_task(_mediator_call(ctx, hedge)))
+        end = start + hedge_after + call_timeout if len(tasks) > 1 else start + call_timeout
+        pending = {t for t in tasks if not t.done()}
+        last_error: BaseException | None = None
+        for t in tasks:
+            if t.done():
+                if t.exception() is None:
+                    return t.result()
+                last_error = t.exception()
+        while pending:
+            done, pending = await asyncio.wait(
+                pending, timeout=max(0.0, end - time.perf_counter()),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done:
+                break
+            for t in done:
+                if t.exception() is None:
+                    return t.result()
+                last_error = t.exception()
+        if pending or last_error is None:
+            raise _CallFailed(TimeoutError(), False)
+        raise last_error
+    finally:
+        for t in tasks:
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _propose(
@@ -152,46 +248,13 @@ async def _propose(
         )
         start = time.perf_counter()
         call_timeout = _call_timeout_s(effort)
-        error: BaseException
-        tokens_back = False
         try:
-            result = await asyncio.wait_for(
-                Runner.run(
-                    agent,
-                    f"Propose options for round {ctx.round}.",
-                    context=ctx,
-                    max_turns=MEDIATOR_MAX_TURNS,
-                ),
-                timeout=call_timeout,
-            )
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:  # noqa: BLE001  (TimeoutError included)
-            # ModelBehaviorError: the model did answer, but not with valid output.
-            error, tokens_back = e, isinstance(e, ModelBehaviorError)
-            ctx.usage.append(
-                Usage(
-                    agent=agent.name, input_tokens=0, output_tokens=0,
-                    latency_ms=round((time.perf_counter() - start) * 1000),
-                )
-            )
+            proposal = await _hedged_mediator_call(ctx, agent, call_timeout)
+        except _CallFailed as failed:
+            error, tokens_back = failed.error, failed.tokens_back
         else:
-            usage = result.context_wrapper.usage
-            ctx.usage.append(
-                Usage(
-                    agent=agent.name,  # e.g. "mediator[low]"
-                    input_tokens=usage.input_tokens,
-                    output_tokens=usage.output_tokens,
-                    latency_ms=round((time.perf_counter() - start) * 1000),
-                )
-            )
-            try:
-                proposal = result.final_output_as(Proposal, raise_if_incorrect_type=True)
-            except Exception as e:  # noqa: BLE001
-                error, tokens_back = e, usage.output_tokens > 0
-            else:
-                # The LLM's round number is not trusted.
-                return proposal.model_copy(update={"round": ctx.round})
+            # The LLM's round number is not trusted.
+            return proposal.model_copy(update={"round": ctx.round})
 
         kind = (
             "rate_limit" if _is_rate_limit(error)
@@ -215,7 +278,7 @@ async def _propose(
             continue
 
         what = (
-            f"timed out after {call_timeout:g} s" if kind == "timeout"
+            f"timed out after {time.perf_counter() - start:.0f} s" if kind == "timeout"
             else f"failed: {type(error).__name__}"
         )
         await _emit(
