@@ -38,7 +38,10 @@ RULES = """Rules:
 - start_date must be on or after the destination's earliest start, nights must be
   one of its allowed nights, and start_date + nights must not pass its latest end.
 - day_index runs from 0 to nights. Each day has exactly 1 full_day activity, or up to
-  2 half_day activities. Never repeat an activity across days. Empty days are allowed.
+  2 half_day activities. Never repeat an activity across days.
+- Fill the days: give every day activities the travelers want, as far as the budgets
+  allow. Leave a day or half day free only when no suitable activity fits or the
+  budget is tight.
 - Propose 2 or 3 options that differ meaningfully (destination, lodging tier or the
   kind of activities), not small variations of one plan.
 - Aim to raise the LOWEST traveler's score, not the average. Use the last round's
@@ -102,6 +105,45 @@ def _last_round_lines(ctx: NegotiationContext, rejected: Rejected) -> list[str]:
     return lines
 
 
+def _best_so_far_lines(ctx: NegotiationContext) -> list[str]:
+    """Best scored option over all rounds (by lowest traveler score), plus every
+    option already scored, so a later round explores instead of repeating."""
+    best: tuple[int, float, Itinerary] | None = None
+    tried: list[Itinerary] = []
+    for proposal, verdicts in zip(ctx.proposals, ctx.verdicts):
+        if not verdicts:
+            continue
+        for i, it in enumerate(proposal.options):
+            tried.append(it)
+            scores = [s.score for v in verdicts for s in v.scores if s.option_index == i]
+            if not scores:
+                continue
+            key = (min(scores), sum(scores) / len(scores), it)
+            if best is None or key[:2] > best[:2]:
+                best = key
+    if best is None:
+        return []
+    low, _, it = best
+    name = (
+        ctx.catalog.destination(it.destination_id).name
+        if ctx.catalog.has_destination(it.destination_id)
+        else it.destination_id
+    )
+    lines = [
+        "",
+        f"# Best option so far: {name}, start {it.start_date}, {it.nights} nights "
+        f"(lowest traveler score {low}/10). It is kept, so propose options that could "
+        "beat it for the least happy traveler: try other destinations, lodgings or "
+        "activity mixes, not copies of what was already scored.",
+        "Already scored (do not repeat):",
+    ]
+    for t in tried:
+        lines.append(
+            f"- {t.destination_id} + {t.lodging_id}, start {t.start_date}, {t.nights} nights"
+        )
+    return lines
+
+
 def _do_not_propose_lines(ctx: NegotiationContext, pairs: Sequence[Pair]) -> list[str]:
     if not pairs:
         return ["(none yet)"]
@@ -139,6 +181,7 @@ def mediator_instructions(
             "",
             "# Last round",
             *_last_round_lines(ctx, rejected),
+            *_best_so_far_lines(ctx),
             "",
             "# Do not propose again (rejected by the checker in earlier rounds)",
             *_do_not_propose_lines(ctx, do_not_propose),
