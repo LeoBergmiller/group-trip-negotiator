@@ -105,7 +105,7 @@ def test_scenarios_endpoint_hides_private_fields(client: TestClient) -> None:
 
 def test_catalog_endpoint(client: TestClient) -> None:
     body = client.get("/api/catalog").json()
-    assert len(body["destinations"]) == 5
+    assert len(body["destinations"]) == 8
     assert {"lodgings", "activities"} <= set(body)
 
 

@@ -46,6 +46,7 @@ from core.schemas import (
     Usage,
 )
 from core.settings import settings
+from evals import EVAL_CATALOG
 from evals.satisfaction import group_scores
 from evals.synth import TAG_WORDS, generate_group
 
@@ -685,7 +686,7 @@ async def run_suite(
     from core.settings import configure_tracing
 
     configure_tracing()
-    catalog = load_catalog()
+    catalog = load_catalog(str(EVAL_CATALOG))
     rows = suite_rows(suite, load_dataset(), n_groups)
     path = results_path(suite, out_dir, tag)
     done = done_keys(path)

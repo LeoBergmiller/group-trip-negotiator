@@ -7,7 +7,7 @@ from core.schemas import Tag
 def test_default_loads_real_catalog() -> None:
     assert REAL_CATALOG.exists()
     cat = load_catalog()
-    assert len(cat.destinations) == 5
+    assert len(cat.destinations) == 8
 
 
 def test_each_destination_has_two_lodging_tiers_and_enough_activities() -> None:

@@ -28,7 +28,7 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
 1. On the **Demo groups** tab, click **Conflict: four different trips**.
 2. Click **Run negotiation**.
 
-**You should see** (23–44 s measured: 2–3 rounds, 10–15 model calls, 20k–30k tokens):
+**You should see** (9–67 s measured: 2–3 rounds, 6–15 model calls, 14k–41k tokens):
 - **Rounds streaming in live.** Each round shows:
   - the mediator's options as cards, with each traveler's score out of 10 as colored chips;
   - each traveler's objections and concessions;
@@ -40,7 +40,7 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
   - A banner above it says why the run stopped. This group usually ends with **"No full
     agreement, showing the fairest option checked."**: after 3 rounds, or earlier when a
     round doesn't improve the least happy traveler's score. In our runs the pick was
-    Philadelphia. If everyone agrees, it says **"Everyone agreed."**
+    Hudson Valley. If everyone agrees, it says **"Everyone agreed."**
   - Rarely, if the agents fail, you may instead see **"The agents had a problem, showing the
     best option found so far."**, or **"The agents couldn't settle on a valid plan, so this
     is a basic valid plan built by code (not negotiated)."** with a card titled **"Basic plan
@@ -82,11 +82,10 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
    stays disabled.
 3. Click **Run negotiation**.
 
-   **You should see:** the same live timeline as task 2, ending in a final itinerary (22–45 s
-   measured: 2–3 rounds, 8–12 model calls, 15k–29k tokens). The destination varies between
-   runs: in our latest runs it was Asheville twice (once **"Everyone agreed."** in round 2,
-   once "No full agreement, showing the fairest option checked.") and Philadelphia once
-   (no full agreement).
+   **You should see:** the same live timeline as task 2, ending in a final itinerary (21–35 s
+   measured: 2–3 rounds, 8–10 model calls, 20k–27k tokens). The destination varies between
+   runs: in our latest runs it was San Juan twice (**"Everyone agreed."** in round 2) and
+   Miami once ("No full agreement, showing the fairest option checked.").
    Custom-group traces are private: their **View trace** link needs a Langfuse login.
 
 ## Trip room: each friend on their own laptop
@@ -138,6 +137,9 @@ Environment variables (put them in `.env`):
 ## Reproduce the evaluation
 
 Real model calls (Vertex AI credentials as above). Runs resume if interrupted.
+The evals use a frozen copy of the original 5-destination catalog
+(`evals/data/catalog_v1.json`), so the eval groups and recorded scores stay the same as the
+app's catalog grows.
 
 ```bash
 uv run python evals/build_dataset.py                              # no model calls; rewrites evals/data/groups_v1.jsonl
@@ -152,6 +154,8 @@ uv run python evals/harness.py summarize --compare main main_v2   # side by side
 
 ## Catalog
 
-5 destinations: San Juan, Chicago, Asheville, New Orleans and Philadelphia. They come with
-14 lodgings and 49 activities. Prices are illustrative, not live quotes, and the catalog has
-no seasonality: every activity is assumed to be available on any date.
+8 destinations, all departing from NYC: San Juan, Chicago, Asheville, New Orleans,
+Philadelphia, Miami, Denver and the Hudson Valley. They come with 23 lodgings and 79
+activities, and every interest tag is offered in at least two destinations. Prices are
+illustrative, not live quotes, and the catalog has no seasonality: every activity is
+assumed to be available on any date.

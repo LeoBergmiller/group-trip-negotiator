@@ -230,11 +230,12 @@ def test_resume_skips_completed_pairs(tmp_path: Path, monkeypatch) -> None:
 
 def test_assertive_suite_groups() -> None:
     from catalog.catalog import load_catalog
+    from evals import EVAL_CATALOG
 
     rows = h.suite_rows("assertive", h.load_dataset(), None)
     assert len(rows) == 15
     assert all(len(r["group"]["travelers"]) in (3, 4, 5) for r in rows)
-    g = h.assertive_group(rows[0], load_catalog())
+    g = h.assertive_group(rows[0], load_catalog(str(EVAL_CATALOG)))
     assert [t.persona for t in g.travelers] == ["assertive"] + ["neutral"] * (
         len(g.travelers) - 1
     )
