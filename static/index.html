@@ -174,6 +174,21 @@
     .checks label { display: inline-block; margin: 3px 14px 3px 0; font-size: 13px; }
     .nights { margin: 4px 0 16px; }
     .nights input { width: 68px; }
+    /* ---------- trip room */
+    .room-share-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+    .room-link-box { display: flex; gap: 8px; flex: 1; min-width: 260px; }
+    .room-link-box input { flex: 1; font-size: 14px; color: var(--ink); }
+    .room-share .meta { margin: 10px 0 0; }
+    .room-h { margin: 24px 0 10px; }
+    .room-h .meta { font: 400 13px var(--sans); margin-left: 6px; }
+    .room-members { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; }
+    .member { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 6px; border-radius: 999px;
+              background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 14px; }
+    .member .avatar { position: static; width: 28px; height: 28px; }
+    .member .you { color: var(--muted); }
+    .member .ready { color: var(--good); font-size: 13px; font-weight: 500; }
+    .member button { padding: 2px 9px; font-size: 13px; line-height: 1.3; }
+    .room-actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
     @media (max-width: 640px) {
       .hero { padding: 40px 24px 30px; } h1 { font-size: 32px; }
       .hero svg { display: none; }  /* no room beside the label on a phone */
@@ -220,10 +235,11 @@
       <p>A full negotiation usually takes about a minute, and you can watch every round as it happens.</p></div>
   </section>
 
-  <h2>Pick a group</h2>
+  <h2>Select your mode</h2>
   <div class="tabs">
-    <button class="tab active" id="tab-presets">Preset groups</button>
+    <button class="tab active" id="tab-presets">Demo groups</button>
     <button class="tab" id="tab-custom">Custom group</button>
+    <button class="tab" id="tab-room">Trip room</button>
   </div>
   <div id="presets-panel">
     <div id="scenarios" class="scenarios"><div class="card">Loading scenarios…</div></div>
@@ -239,6 +255,36 @@
       <button class="secondary" id="add-traveler">+ Add traveler</button>
       <button id="parse">Read descriptions</button>
     </p>
+  </div>
+
+  <div id="room-panel" class="hidden">
+    <div id="room-start">
+      <p class="sub">Plan with friends on their own laptops. Create a room and share the link. Each person
+        describes their own trip wishes privately, the host starts the negotiation, and everyone watches it live.</p>
+      <div class="nights">Trip length: <input type="number" id="room-nights-min" min="1" max="14" value="2"> to
+        <input type="number" id="room-nights-max" min="1" max="14" value="4"> nights</div>
+      <p><button id="room-create">Create a trip room</button></p>
+    </div>
+    <div id="room-view" class="hidden">
+      <div class="card room-share">
+        <div class="room-share-row">
+          <label for="room-link"><b>Share this link with your group</b></label>
+          <div class="room-link-box">
+            <input id="room-link" type="text" readonly>
+            <button class="secondary" id="room-copy">Copy link</button>
+          </div>
+        </div>
+        <p class="meta" id="room-role"></p>
+      </div>
+      <h3 class="room-h">Who's in <span class="meta" id="room-count"></span></h3>
+      <div id="room-members" class="room-members"></div>
+      <h3 class="room-h">Your trip wishes</h3>
+      <p class="sub">Only you see what you type here. Fields marked private are never shown to the other
+        travelers, their agents or the mediator.</p>
+      <div id="room-me"></div>
+      <p><button class="secondary" id="room-new">Start a different room</button></p>
+    </div>
+    <div id="room-error" class="banner error hidden"></div>
   </div>
 
   <div class="controls">
@@ -528,8 +574,11 @@ function finish(result) {
 }
 
 function updateRunButton() {
-  const ready = state.mode === "presets" ? !!state.selected : customReady();
+  const ready = state.mode === "presets" ? !!state.selected
+    : state.mode === "custom" ? customReady() : roomReady();
   $("run").disabled = state.running || !ready;
+  // In a trip room only the host starts the run; everyone else just watches.
+  $("run").classList.toggle("hidden", state.mode === "room" && !!room.view && !room.view.is_host);
 }
 
 function run() {
@@ -539,6 +588,8 @@ function run() {
     const scenario = state.scenarios.find((s) => s.id === state.selected);
     const names = Object.fromEntries(scenario.travelers.map((t) => [t.id, t.name]));
     startRun(names, `/api/negotiate?scenario_id=${encodeURIComponent(state.selected)}`, { method: "GET" });
+  } else if (state.mode === "room") {
+    runRoom();
   } else {
     const group = buildGroup();
     if (!group) return;
@@ -621,10 +672,10 @@ function newTraveler(name = "", text = "") {
 
 function setMode(mode) {
   state.mode = mode;
-  $("tab-presets").classList.toggle("active", mode === "presets");
-  $("tab-custom").classList.toggle("active", mode === "custom");
-  $("presets-panel").classList.toggle("hidden", mode !== "presets");
-  $("custom-panel").classList.toggle("hidden", mode !== "custom");
+  for (const m of ["presets", "custom", "room"]) {
+    $(`tab-${m}`).classList.toggle("active", mode === m);
+    $(`${m}-panel`).classList.toggle("hidden", mode !== m);
+  }
   if (mode === "custom" && !state.custom.length) {
     state.custom = EXAMPLES.map(([n, t]) => newTraveler(n, t));
     renderCustom();
@@ -764,6 +815,22 @@ async function parseAll() {
 
 const slug = (s) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "traveler";
 
+// One confirmed card -> the traveler JSON the server expects, plus anything to fix.
+function travelerPayload(t, id) {
+  const p = t.parsed, problems = [];
+  if (!(p.budget_max_usd > 0)) problems.push(`${p.name}: budget must be more than $0.`);
+  if (!p.available_start || !p.available_end || p.available_start > p.available_end)
+    problems.push(`${p.name}: "Free from" must be on or before "Free until".`);
+  return { problems, payload: {
+    id, name: (p.name || t.name).trim(), budget_max_usd: Math.round(p.budget_max_usd),
+    available_start: p.available_start, available_end: p.available_end,
+    must_do_tags: p.must_do_tags || [], must_do_notes: p.must_do_notes || [],
+    dealbreaker_tags: p.dealbreaker_tags || [], dealbreaker_destination_ids: p.dealbreaker_destination_ids || [],
+    min_lodging_tier: p.min_lodging_tier || null, soft_preferences: p.soft_preferences || "",
+    private_fields: [...t.priv],
+  } };
+}
+
 function buildGroup() {
   const nightsMin = Number($("nights-min").value), nightsMax = Number($("nights-max").value);
   const problems = [];
@@ -774,17 +841,9 @@ function buildGroup() {
     let id = slug(p.name || t.name), n = 2;
     while (used.has(id)) id = `${slug(p.name || t.name)}-${n++}`;
     used.add(id);
-    if (!(p.budget_max_usd > 0)) problems.push(`${p.name}: budget must be more than $0.`);
-    if (!p.available_start || !p.available_end || p.available_start > p.available_end)
-      problems.push(`${p.name}: "Free from" must be on or before "Free until".`);
-    return {
-      id, name: (p.name || t.name).trim(), budget_max_usd: Math.round(p.budget_max_usd),
-      available_start: p.available_start, available_end: p.available_end,
-      must_do_tags: p.must_do_tags || [], must_do_notes: p.must_do_notes || [],
-      dealbreaker_tags: p.dealbreaker_tags || [], dealbreaker_destination_ids: p.dealbreaker_destination_ids || [],
-      min_lodging_tier: p.min_lodging_tier || null, soft_preferences: p.soft_preferences || "",
-      private_fields: [...t.priv],
-    };
+    const out = travelerPayload(t, id);
+    problems.push(...out.problems);
+    return out.payload;
   });
   if (problems.length) {
     $("timeline").replaceChildren(el("div", { class: "banner error" }, "Please fix: ",
@@ -793,6 +852,235 @@ function buildGroup() {
   }
   return { travelers, nights_min: nightsMin, nights_max: nightsMax };
 }
+
+// ------------------------------------------------------------------ trip room
+// Each traveler joins from their own device. Host and member tokens stay in this
+// browser (localStorage) and travel in request headers, never in URLs.
+const room = { id: null, view: null, me: null, saved: false, seenRun: 0, poll: null };
+const roomKey = () => `tgn.room.${room.id}`;
+function roomTokens() {
+  try { return JSON.parse(localStorage.getItem(roomKey()) || "{}"); } catch { return {}; }
+}
+function saveRoomTokens(patch) {
+  localStorage.setItem(roomKey(), JSON.stringify({ ...roomTokens(), ...patch }));
+}
+function showRoomError(msg) {
+  $("room-error").textContent = msg;
+  $("room-error").classList.toggle("hidden", !msg);
+}
+async function roomFetch(path, init = {}) {
+  const t = roomTokens(), headers = { ...(init.headers || {}) };
+  if (t.host) headers["X-Host-Token"] = t.host;
+  if (t.member) headers["X-Member-Token"] = t.member;
+  const r = await fetch(`/api/rooms/${encodeURIComponent(room.id)}${path}`, { ...init, headers });
+  if (!r.ok) {
+    let detail = r.statusText;
+    try { detail = describeError((await r.json()).detail) || detail; } catch {}
+    const err = new Error(detail); err.status = r.status; throw err;
+  }
+  return r.json();
+}
+
+async function createRoom() {
+  const body = { nights_min: Number($("room-nights-min").value), nights_max: Number($("room-nights-max").value) };
+  try {
+    const r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify(body) });
+    const res = await r.json();
+    if (!r.ok) throw new Error(describeError(res.detail) || r.statusText);
+    room.id = res.room_id;
+    saveRoomTokens({ host: res.host_token });
+    history.replaceState(null, "", `?room=${encodeURIComponent(room.id)}`);
+    await openRoom();
+  } catch (err) { showRoomError(`Could not create the room: ${err.message || err}`); }
+}
+
+async function openRoom() {
+  showRoomError("");
+  $("room-start").classList.add("hidden");
+  $("room-view").classList.remove("hidden");
+  $("room-link").value = `${location.origin}${location.pathname}?room=${encodeURIComponent(room.id)}`;
+  room.me = newTraveler(); room.saved = false; room.seenRun = 0; room.view = null;
+  if (roomTokens().member) {
+    try {  // the free text isn't stored, only what was confirmed
+      const p = await roomFetch("/me");
+      Object.assign(room.me, { name: p.name, text: "", parsedText: "", status: "parsed", parsed: p,
+                               priv: new Set(p.private_fields || []) });
+      room.saved = true;
+    } catch { saveRoomTokens({ member: null }); }
+  }
+  renderRoomMe();
+  await refreshRoom();
+  clearInterval(room.poll);
+  room.poll = setInterval(() => { if (state.mode === "room" && room.id) refreshRoom(); }, 3000);
+}
+
+function leaveRoomView() {
+  clearInterval(room.poll);
+  room.id = null; room.view = null;
+  history.replaceState(null, "", location.pathname);
+  $("room-view").classList.add("hidden");
+  $("room-start").classList.remove("hidden");
+  showRoomError("");
+  updateRunButton();
+}
+
+async function refreshRoom() {
+  try {
+    room.view = await roomFetch("");
+  } catch (err) {
+    if (err.status === 404) { clearInterval(room.poll); showRoomError(err.message); }
+    return;
+  }
+  renderRoomMembers();
+  if (room.view.run_id > room.seenRun) watchRoomRun(room.view.run_id);
+}
+
+function renderRoomMembers() {
+  const v = room.view;
+  $("room-count").textContent = `${v.travelers.length} of ${v.max_travelers}`;
+  $("room-role").textContent = v.is_host
+    ? `You're the host. Add your own trip wishes below, then press Run negotiation once at least ${v.min_travelers} people have joined.`
+    : "The host will start the negotiation once everyone's in. You'll see it here live.";
+  const box = $("room-members");
+  if (!v.travelers.length) {
+    box.replaceChildren(el("p", { class: "sub" }, "Nobody has joined yet. Share the link above."));
+  } else {
+    box.replaceChildren(...v.travelers.map((t) => {
+      const kick = v.is_host && t.id !== v.you ? el("button", { class: "secondary", title: `Remove ${t.name}` }, "Remove") : null;
+      if (kick) kick.addEventListener("click", async () => {
+        try { await roomFetch(`/travelers/${encodeURIComponent(t.id)}`, { method: "DELETE" }); await refreshRoom(); }
+        catch (err) { showRoomError(`Could not remove ${t.name}: ${err.message}`); }
+      });
+      return el("div", { class: "member" },
+        el("span", { class: "avatar", "aria-hidden": "true" }, (t.name || "?").trim().charAt(0).toUpperCase()),
+        el("b", {}, t.name), t.id === v.you ? el("span", { class: "you" }, "(you)") : null,
+        el("span", { class: "ready" }, "✓ ready"), kick);
+    }));
+  }
+  renderRoomStatus();
+  updateRunButton();
+}
+
+function renderRoomMe() {
+  const t = room.me;
+  const name = el("input", { type: "text", placeholder: "Your name", value: t.name, maxlength: "40" });
+  name.addEventListener("input", () => { t.name = name.value; if (t.parsed) t.parsed.name = name.value.trim(); });
+  const text = el("textarea", { placeholder: "e.g. $800 max, free the first week of March, love food and live music, no hiking." });
+  text.value = t.text;
+  text.addEventListener("input", () => { t.text = text.value; });
+  const read = el("button", { class: "secondary" }, t.status === "parsed" ? "Read my description again" : "Read my description");
+  read.addEventListener("click", readRoomMe);
+  const card = el("div", { class: "card" },
+    el("div", { class: "ct-head" }, name, el("span", { class: "ct-status", id: "room-me-status" })),
+    text, el("div", { class: "room-actions" }, read));
+  if (t.status === "questions" || t.status === "error") {
+    card.append(el("div", { class: "questions" },
+      t.status === "error" ? "Something went wrong reading this. " : "Please add this to your description, then read it again:",
+      el("ul", {}, t.questions.map((q) => el("li", {}, q)))));
+  }
+  if (t.status === "parsed" && t.parsed) {
+    card.append(confirmCard(t));
+    const save = el("button", { id: "room-save" }, room.saved ? "Update my entry" : "Save to the room");
+    save.addEventListener("click", saveRoomMe);
+    const actions = el("div", { class: "room-actions" }, save);
+    if (roomTokens().member) {
+      const leave = el("button", { class: "secondary" }, "Leave the room");
+      leave.addEventListener("click", leaveRoomAsMember);
+      actions.append(leave);
+    }
+    card.append(actions);
+  }
+  // Any edit on the card means the room has an older copy until it's saved again.
+  card.addEventListener("input", () => { room.saved = false; renderRoomStatus(); });
+  card.addEventListener("change", () => { room.saved = false; renderRoomStatus(); });
+  $("room-me").replaceChildren(card);
+  renderRoomStatus();
+}
+
+function renderRoomStatus() {
+  const t = room.me, s = $("room-me-status");
+  if (!t || !s) return;
+  const stale = t.status === "parsed" && t.text !== t.parsedText;
+  s.className = `ct-status ${room.saved && !stale ? "ok" : ""}`;
+  s.textContent = stale ? "Changed since read: read your description again"
+    : room.saved ? "✓ Saved in the room"
+    : { draft: "Not read yet", parsing: "Reading…", questions: "Needs more info", error: "Could not read",
+        parsed: "Check what was read, then save it to the room" }[t.status];
+  const save = $("room-save");
+  if (save) save.disabled = stale || room.view?.status === "running";
+}
+
+async function readRoomMe() {
+  const t = room.me;
+  if (!t.name.trim() || !t.text.trim()) {
+    t.status = "error"; t.questions = ["Please enter your name and a description."];
+    renderRoomMe(); return;
+  }
+  t.status = "parsing"; renderRoomMe();
+  const sent = t.text;
+  try {
+    const r = await fetch("/api/intake", { method: "POST", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({ name: t.name.trim(), text: sent }) });
+    if (!r.ok) throw new Error(describeError((await r.json()).detail) || r.statusText);
+    const res = await r.json();
+    if (res.parsed) { t.status = "parsed"; t.parsed = res.parsed; t.questions = []; t.parsedText = sent; }
+    else { t.status = "questions"; t.questions = res.questions; t.parsed = null; }
+  } catch (err) { t.status = "error"; t.questions = [String(err.message || err)]; }
+  room.saved = false;
+  renderRoomMe();
+}
+
+async function saveRoomMe() {
+  const { payload, problems } = travelerPayload(room.me, "me");
+  if (problems.length) { showRoomError(`Please fix: ${problems.join(" ")}`); return; }
+  try {
+    const res = await roomFetch("/me", { method: "PUT", headers: { "Content-Type": "application/json" },
+                                         body: JSON.stringify(payload) });
+    saveRoomTokens({ member: res.member_token });
+    room.saved = true; showRoomError("");
+    renderRoomMe();
+    await refreshRoom();
+  } catch (err) { showRoomError(`Could not save: ${err.message || err}`); }
+}
+
+async function leaveRoomAsMember() {
+  try { await roomFetch("/me", { method: "DELETE" }); }
+  catch (err) { showRoomError(`Could not leave: ${err.message || err}`); return; }
+  saveRoomTokens({ member: null });
+  room.me = newTraveler(); room.saved = false;
+  renderRoomMe();
+  await refreshRoom();
+}
+
+function roomReady() {
+  const v = room.view;
+  return !!v && v.is_host && v.travelers.length >= v.min_travelers && v.status !== "running";
+}
+
+async function runRoom() {
+  try {
+    const r = await roomFetch("/run", { method: "POST" });
+    watchRoomRun(r.run_id);
+  } catch (err) { showRoomError(`Could not start: ${err.message || err}`); }
+}
+
+// Every member (host included) watches each run once, from the shared stream.
+function watchRoomRun(runId) {
+  if (state.running || runId <= room.seenRun) return;
+  room.seenRun = runId;
+  const names = Object.fromEntries((room.view?.travelers || []).map((t) => [t.id, t.name]));
+  startRun(names, `/api/rooms/${encodeURIComponent(room.id)}/stream`, { method: "GET" });
+}
+
+$("tab-room").addEventListener("click", () => setMode("room"));
+$("room-create").addEventListener("click", createRoom);
+$("room-new").addEventListener("click", leaveRoomView);
+$("room-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("room-link").value); $("room-copy").textContent = "Copied ✓"; }
+  catch { $("room-link").select(); }
+  setTimeout(() => { $("room-copy").textContent = "Copy link"; }, 1500);
+});
 
 // ------------------------------------------------------------------ boot
 async function boot() {
@@ -804,6 +1092,10 @@ async function boot() {
     state.scenarios = sc; indexCatalog(cat);
     renderScenarios();
     if (sc.length) select(sc[0].id);
+    // A shared room link (?room=...) opens straight into that room. After the
+    // catalog loads: the confirm card lists its tags and destinations.
+    const rid = new URLSearchParams(location.search).get("room");
+    if (rid) { room.id = rid; setMode("room"); openRoom(); }
   } catch (err) {
     $("scenarios").replaceChildren(el("div", { class: "banner error" }, `Could not load scenarios: ${err}`));
   }

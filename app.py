@@ -13,7 +13,7 @@ from typing import Any
 
 from agents import Agent, ModelSettings, Runner
 from agents.extensions.models.litellm_model import LitellmModel
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -28,6 +28,7 @@ from core.schemas import (
     NegotiationEvent,
     NegotiationResult,
     Scenario,
+    TravelerProfile,
 )
 from core.settings import configure_tracing, litellm_route, settings
 from core.state import NegotiationContext, visible_profile
@@ -36,6 +37,7 @@ from negotiator import negotiation
 from negotiator.intake import MAX_TEXT_CHARS, parse_traveler
 from observability.tracing import flush_before_response_ends, negotiation_trace
 from presets.scenarios import load_scenarios
+from rooms.store import Room, RoomError, RoomStore
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger(__name__)
@@ -355,6 +357,182 @@ async def negotiate_custom(group: GroupRequest) -> StreamingResponse:
         media_type="text/event-stream",
         headers=SSE_HEADERS,
     )
+
+
+# ----------------------------------------------------------------- trip rooms
+# One group, each traveler on their own device. Tokens travel in headers, never in
+# URLs, so they stay out of request logs (like custom-group bodies above).
+
+rooms = RoomStore()
+
+
+class RoomCreate(BaseModel):
+    nights_min: int = 2
+    nights_max: int = 4
+
+
+def _room(room_id: str) -> Room:
+    room = rooms.get(room_id)
+    if room is None:
+        raise HTTPException(status_code=404, detail="This trip room doesn't exist or has expired.")
+    return room
+
+
+def _room_view(room: Room, host: str | None, member: str | None) -> dict[str, Any]:
+    me = room.member(member)
+    return room.public() | {"is_host": room.is_host(host), "you": me.profile.id if me else None}
+
+
+@app.post("/api/rooms")
+async def create_room(req: RoomCreate) -> dict[str, Any]:
+    try:
+        room = rooms.create(req.nights_min, req.nights_max)
+    except RoomError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    logger.info("room created id=%s", room.id)
+    return {"room_id": room.id, "host_token": room.host_token}
+
+
+@app.get("/api/rooms/{room_id}")
+async def get_room(
+    room_id: str,
+    x_host_token: str | None = Header(default=None),
+    x_member_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    return _room_view(_room(room_id), x_host_token, x_member_token)
+
+
+@app.get("/api/rooms/{room_id}/me")
+async def get_my_profile(
+    room_id: str, x_member_token: str | None = Header(default=None)
+) -> dict[str, Any]:
+    """Your own saved profile (private fields included), for reloading the page."""
+    me = _room(room_id).member(x_member_token)
+    if me is None:
+        raise HTTPException(status_code=404, detail="You haven't joined this room yet.")
+    return me.profile.model_dump(mode="json")
+
+
+@app.put("/api/rooms/{room_id}/me")
+async def save_my_profile(
+    room_id: str,
+    profile: TravelerProfile,
+    x_member_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Join, or update your own profile. The body's id is ignored."""
+    room = _room(room_id)
+    try:
+        member = room.save_member(x_member_token, profile)
+    except RoomError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    logger.info("room %s: %d travelers", room.id, len(room.members))
+    return {"member_token": member.token, "traveler_id": member.profile.id}
+
+
+@app.delete("/api/rooms/{room_id}/me")
+async def leave_room(room_id: str, x_member_token: str | None = Header(default=None)) -> dict:
+    room = _room(room_id)
+    me = room.member(x_member_token)
+    if me is None:
+        raise HTTPException(status_code=404, detail="You haven't joined this room.")
+    try:
+        room.remove_traveler(me.profile.id)
+    except RoomError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    return {"ok": True}
+
+
+@app.delete("/api/rooms/{room_id}/travelers/{traveler_id}")
+async def remove_traveler(
+    room_id: str, traveler_id: str, x_host_token: str | None = Header(default=None)
+) -> dict:
+    room = _room(room_id)
+    if not room.is_host(x_host_token):
+        raise HTTPException(status_code=403, detail="Only the host can remove travelers.")
+    try:
+        found = room.remove_traveler(traveler_id)
+    except RoomError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    if not found:
+        raise HTTPException(status_code=404, detail="No such traveler in this room.")
+    return {"ok": True}
+
+
+async def _room_run(room: Room, group: GroupRequest) -> None:
+    """Run the negotiation once and publish every (already scrubbed) event to the
+    room. Runs on its own, so viewers can come and go without stopping it."""
+    queue: asyncio.Queue = asyncio.Queue()
+    task = asyncio.create_task(_run(None, group, queue))
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + settings.negotiate_timeout_s
+    try:
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                logger.warning("room %s negotiate timed out", room.id)
+                room.publish(_sse_event(_event("error", 0, {
+                    "message": f"Timed out after {settings.negotiate_timeout_s:.0f} s."
+                })))
+                return
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=remaining)
+            except TimeoutError:
+                continue
+            if item is _DONE:
+                return
+            room.publish(_sse_event(item))
+    finally:
+        if not task.done():
+            task.cancel()
+        room.finish_run()
+
+
+@app.post("/api/rooms/{room_id}/run")
+async def run_room(room_id: str, x_host_token: str | None = Header(default=None)) -> dict:
+    room = _room(room_id)
+    if not room.is_host(x_host_token):
+        raise HTTPException(status_code=403, detail="Only the host can start the negotiation.")
+    try:
+        group = room.group() if len(room.members) >= 2 else None
+        run_id = room.start_run()
+    except (RoomError, ValueError) as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    room.task = asyncio.create_task(_room_run(room, group))
+    logger.info("room %s run %d started with %d travelers", room.id, run_id, len(room.members))
+    return {"run_id": run_id}
+
+
+async def _room_stream(room: Room) -> AsyncIterator[str]:
+    """Everything the latest run has sent so far, then live events until it ends."""
+    backlog = list(room.events)
+    queue: asyncio.Queue | None = None
+    if room.status == "running":
+        queue = asyncio.Queue()
+        room.listeners.add(queue)  # no await since the snapshot: nothing is missed
+    try:
+        for line in backlog:
+            yield line
+        while queue is not None:
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=settings.sse_keepalive_s)
+            except TimeoutError:
+                yield ": keepalive\n\n"
+                continue
+            if item is None:
+                return
+            yield item
+    finally:
+        if queue is not None:
+            room.listeners.discard(queue)
+
+
+@app.get("/api/rooms/{room_id}/stream")
+async def room_stream(room_id: str) -> StreamingResponse:
+    room = _room(room_id)
+    if room.run_id == 0:
+        raise HTTPException(status_code=409, detail="The negotiation hasn't started yet.")
+    return StreamingResponse(_room_stream(room), media_type="text/event-stream",
+                             headers=SSE_HEADERS)
 
 
 # --------------------------------------------------------------------- intake
