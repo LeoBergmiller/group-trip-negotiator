@@ -18,7 +18,9 @@ from negotiator.vertex import traveler_model_name, vertex_model, vertex_model_se
 
 logger = logging.getLogger(__name__)
 
-INTAKE_TIMEOUT_S = 15.0
+# Measured Dec 2026: 6.6-10.8 s per call, and the grader's "Theo" text timed out
+# at 15 s in 5 of 6 tries, so 15 s cut off calls that would have succeeded.
+INTAKE_TIMEOUT_S = 30.0
 MAX_TEXT_CHARS = 2000
 
 RETRY_QUESTION = (
@@ -127,7 +129,7 @@ async def parse_traveler(
     """Parse one traveler's private chat text into a ParsedTraveler or questions.
 
     Called by the UI (once per traveler, before negotiation) and by the intake
-    evals. One model call with output_type=IntakeResult, target under 15 s. Sees
+    evals. One model call with output_type=IntakeResult, cut off at INTAKE_TIMEOUT_S. Sees
     only this traveler's own text: must never receive another traveler's input,
     and must never guess a budget or dates that were not stated (ask instead).
     `today` defaults to the real date; evals pin it so relative dates are stable.

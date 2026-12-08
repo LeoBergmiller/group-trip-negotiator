@@ -11,8 +11,9 @@ Every venue, price and date comes from a curated catalog.
 
 ## Grader tasks
 
-Times below are ranges from 3 runs of each task on the live site (real model calls to
-Vertex AI Gemini 3.5 Flash and Flash-Lite). Model latency varies, so expect some spread.
+Times below are ranges from 3 runs of each task with real model calls to Vertex AI
+Gemini 3.5 Flash and Flash-Lite (task 1 on the live site; tasks 2 and 3 re-measured with
+the current negotiation code). Model latency varies, so expect some spread.
 If a model call stalls, the app retries it, so an occasional run takes longer than these
 ranges, but it still ends with a result.
 
@@ -27,7 +28,7 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
 1. On the **Preset groups** tab, click **Conflict: four different trips**.
 2. Click **Run negotiation**.
 
-**You should see** (36–58 s measured: 2–3 rounds, 10–15 model calls, 23k–35k tokens):
+**You should see** (23–44 s measured: 2–3 rounds, 10–15 model calls, 20k–30k tokens):
 - **Rounds streaming in live.** Each round shows:
   - the mediator's options as cards, with each traveler's score out of 10 as colored chips;
   - each traveler's objections and concessions;
@@ -41,8 +42,9 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
     round doesn't improve the least happy traveler's score. In our runs the pick was
     Philadelphia. If everyone agrees, it says **"Everyone agreed."**
   - Rarely, if the agents fail, you may instead see **"The agents had a problem, showing the
-    best option found so far."**, or **"The agents didn't respond in time, showing a basic
-    valid plan (not negotiated)."** with a card titled **"Basic plan (not negotiated)"**.
+    best option found so far."**, or **"The agents couldn't settle on a valid plan, so this
+    is a basic valid plan built by code (not negotiated)."** with a card titled **"Basic plan
+    (not negotiated)"**.
 - **A View trace link** in the summary row. It opens the Langfuse trace without logging in.
   If it says the trace isn't found, wait a few seconds and reload: traces arrive shortly after
   the run ends.
@@ -65,7 +67,8 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
    ```
 2. Click **Read descriptions**.
 
-   **You should see:** in 1–3 s, a **confirm card** for each traveler with what was read:
+   **You should see:** in 1–3 s (up to about 10 s when the model is slow), a **confirm
+   card** for each traveler with what was read:
    - budget;
    - free from / until;
    - **Wants** and **Won't do** tags (for Maya, "nightlife" is under Won't do);
@@ -79,10 +82,11 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
    stays disabled.
 3. Click **Run negotiation**.
 
-   **You should see:** the same live timeline as task 2, ending in a final itinerary (53–66 s
-   measured: 3 rounds, 9–13 model calls, 23k–31k tokens). In our runs the group usually
-   agreed on New Orleans in round 3 (**"Everyone agreed."**); once it ended on Philadelphia
-   with "No full agreement, showing the fairest option checked."
+   **You should see:** the same live timeline as task 2, ending in a final itinerary (22–45 s
+   measured: 2–3 rounds, 8–12 model calls, 15k–29k tokens). The destination varies between
+   runs: in our latest runs it was Asheville twice (once **"Everyone agreed."** in round 2,
+   once "No full agreement, showing the fairest option checked.") and Philadelphia once
+   (no full agreement).
    Custom-group traces are private: their **View trace** link needs a Langfuse login.
 
 ## Concepts and where they are used
@@ -97,8 +101,8 @@ possible. Dates: Ava (Mar 1–5) and Cleo (Mar 20–24) don't overlap". The summ
 | Generator / Critic | `negotiator/mediator.py`, `constraints/checker.py`, `negotiator/negotiation.py` | The mediator generates options. The deterministic checker critiques every one, and a "critic" event reports pass or revise with privacy-safe reasons. Rejected options are fed back as "do not propose again". |
 | Dynamic reasoning effort | `negotiator/reasoning.py`, `negotiator/vertex.py` | The mediator runs at "low" effort, rising to "medium" only when the last round went badly (best minimum score below 4, or every option rejected). |
 | Tracing with Langfuse | `observability/tracing.py`, `core/settings.py`, `app.py` | One "negotiate" trace per run with every model call nested under it, including tokens, latency and cost. Preset traces are public; custom-group traces stay private. |
-| Offline eval suite + pass^k | `evals/harness.py`, `evals/data/groups_v1.jsonl`, `evals/build_dataset.py`, `evals/synth.py`, `evals/satisfaction.py`, `evals/oracle.py`, `evals/baselines.py`, `evals/single_agent.py`, `evals/intake_eval.py`, `evals/results/` | `evals/harness.py` runs the real agents on 30 synthetic groups (`evals/data/groups_v1.jsonl`, built by `evals/build_dataset.py` from `evals/synth.py`). Each group has hidden utilities (`evals/satisfaction.py`), an exact brute-force oracle (`evals/oracle.py`) and a random baseline (`evals/baselines.py`). A run passes if every hard constraint holds and it closes at least half the gap between the random baseline and the oracle; pass^k means all k runs pass. Results with k=3: multi-agent pass@1 0.37, pass^3 0.07, mean gap closed 0.28; single agent (`evals/single_agent.py`) pass^3 0.17, mean gap closed 0.30 (`evals/results/`). `evals/intake_eval.py` checks intake against a gold set. |
-| Hill-climbing loop (write-up) | `evals/harness.py`, `evals/results/main_v2.jsonl`, `DESIGN.md` | `evals/harness.py run --tag` and `summarize --compare` measure a change against the baseline, paired by group. The one iteration (calibrated traveler scoring) is in `evals/results/main_v2.jsonl` and is written up in `DESIGN.md`. |
+| Offline eval suite + pass^k | `evals/harness.py`, `evals/data/groups_v1.jsonl`, `evals/build_dataset.py`, `evals/synth.py`, `evals/satisfaction.py`, `evals/oracle.py`, `evals/baselines.py`, `evals/single_agent.py`, `evals/intake_eval.py`, `evals/results/` | `evals/harness.py` runs the real agents on 30 synthetic groups (`evals/data/groups_v1.jsonl`, built by `evals/build_dataset.py` from `evals/synth.py`). Each group has hidden utilities (`evals/satisfaction.py`), an exact brute-force oracle (`evals/oracle.py`) and a random baseline (`evals/baselines.py`). A run passes if every hard constraint holds and it closes at least half the gap between the random baseline and the oracle; pass^k means all k runs pass. Results with k=3 for the current code (two runs, `main_v3` and `main_v3b`): pass@1 0.47 and 0.40, pass^3 0.17 and 0.20, mean gap closed 0.354 pooled. Before the round-2 change (`main`): pass@1 0.37, pass^3 0.07, gap closed 0.28. Single agent (`evals/single_agent.py`): pass^3 0.17, gap closed 0.30. Every run kept every hard constraint, with no privacy leaks (`evals/results/`). `evals/intake_eval.py` checks intake against a gold set. |
+| Hill-climbing loop (write-up) | `evals/harness.py`, `evals/results/main_*.jsonl`, `DESIGN.md` | `evals/harness.py run --tag` and `summarize --compare` measure a change against the baseline, paired by group. Iterations, each with its results file in `evals/results/`: calibrated traveler scoring (`main_v2`, gap closed 0.25, dropped); no agreement in round 1 and the mediator sees the best option so far (`main_v3`, `main_v3b`, 0.354 pooled, kept); travelers rank options (`main_rank`, 0.30, dropped); blocking objections (`main_blocking`, 0.30, dropped); Flash model for travelers (`main_trav_flash`, 0.31, dropped). Two runs of identical code differed by 0.05, so compare variants over at least two runs. All five iterations are written up in `DESIGN.md`. |
 
 ## Running locally
 
