@@ -4,7 +4,7 @@ Run by hand (not part of pytest):
     uv run python scripts/compare_mediator.py [--scenario conflict] [--runs 3]
         [--configs a b] [--out results.json]
 
-  a: fixed reasoning effort "medium", no check_options tool (old behaviour)
+  a: fixed reasoning effort "medium", no check_options tool (old behavior)
   b: dynamic effort (negotiator.reasoning.choose_effort) + check_options tool
   c: dynamic effort, no tool (extra: separates effort from the tool)
 Runs are sequential so they don't compete for quota or skew latency.

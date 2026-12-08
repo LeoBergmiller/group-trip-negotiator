@@ -62,6 +62,29 @@ def test_invented_budget_is_refused(monkeypatch) -> None:
     assert r.parsed is None and r.questions == [intake.NO_BUDGET_QUESTION]
 
 
+@pytest.mark.parametrize("text", [
+    "Beach trip, free April 14 to April 20.",  # digits, but only in dates
+    "Free 3/4 to 3/9, I want food.",
+])
+def test_budget_not_in_text_is_refused_even_with_dates(monkeypatch, text) -> None:
+    _fake_runner(monkeypatch, output=IntakeResult(parsed=_parsed(budget_max_usd=1000)))
+    r = asyncio.run(intake.parse_traveler("Isla", text, today=TODAY))
+    assert r.parsed is None and r.questions == [intake.NO_BUDGET_QUESTION]
+
+
+@pytest.mark.parametrize(("text", "budget"), [
+    ("I can spend $1,200 max. Free April 14 to April 20.", 1200),
+    ("No more than 900 bucks. I'm free the week of April 13.", 900),
+    ("I've got $1.2k. Available the week of May 3rd.", 1200),
+    ("Two thousand dollars max. Free June 1 to June 6.", 2000),
+    ("Spending cap is 1300. From 4/2 to 4/6 works.", 1300),
+])
+def test_stated_budgets_are_kept(monkeypatch, text, budget) -> None:
+    _fake_runner(monkeypatch, output=IntakeResult(parsed=_parsed(budget_max_usd=budget)))
+    r = asyncio.run(intake.parse_traveler("Dana", text, today=TODAY))
+    assert r.parsed is not None and r.parsed.budget_max_usd == budget
+
+
 def test_parsed_is_cleaned(monkeypatch) -> None:
     out = IntakeResult(parsed=_parsed(dealbreaker_destination_ids=["chicago", "atlantis"]))
     _fake_runner(monkeypatch, output=out)
@@ -70,7 +93,13 @@ def test_parsed_is_cleaned(monkeypatch) -> None:
     assert r.parsed.dealbreaker_destination_ids == ["chicago"]  # unknown ids dropped
 
 
-@pytest.mark.parametrize("exc", [ModelBehaviorError("bad json"), TimeoutError()])
+class RateLimitError(Exception):  # stands in for litellm.RateLimitError
+    pass
+
+
+@pytest.mark.parametrize(
+    "exc", [ModelBehaviorError("bad json"), TimeoutError(), RateLimitError("429")]
+)
 def test_model_failures_become_a_question(monkeypatch, exc) -> None:
     _fake_runner(monkeypatch, exc=exc)
     r = asyncio.run(intake.parse_traveler("Dana", "$800, March 1-7", today=TODAY))

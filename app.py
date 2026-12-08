@@ -1,5 +1,5 @@
 """FastAPI entrypoint: static page, presets, catalog, the negotiation SSE stream,
-plus the SSE demo and Vertex Gemini ping."""
+free-text intake, trip rooms, plus the SSE demo and Vertex Gemini ping."""
 
 import asyncio
 import json
@@ -295,9 +295,14 @@ async def _run(
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # surfaced to the UI as an event, never a mid-stream 500
+                # The exception text can quote private values (a checker detail, a
+                # model output), so the browser and the trace get only its class name.
                 logger.exception("negotiate failed for scenario=%s", label)
-                trace.set_output({"error": f"{type(e).__name__}: {e}"})
-                await queue.put(_event("error", 0, {"message": f"{type(e).__name__}: {e}"}))
+                trace.set_output({"error": type(e).__name__})
+                await queue.put(_event("error", 0, {
+                    "message": f"The negotiation failed on the server ({type(e).__name__}). "
+                               "Please run it again."
+                }))
     finally:
         # Before the stream closes: Cloud Run may drop spans sent after the response.
         await flush_before_response_ends()

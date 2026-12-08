@@ -4,33 +4,46 @@ from __future__ import annotations
 
 import re
 
+from constraints.public_text import DEALBREAKER, OVER_BUDGET, public_violation_text
 from core.schemas import GroupRequest, TravelerProfile, TravelerVerdict, Violation
 
 PRIVATE_MARK = "[private]"
 
-# "$750", "$ 1,200", "$1.2k", "750 dollars", "750 USD", "750 bucks"
+# "$750", "$ 1,200", "$1.2k", "750 dollars", "750 USD", "750 bucks", "1.2 grand", and
+# bare figures like "750" (not part of a date, id or longer number).
+_NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"  # "1,200" or "1200.50", no trailing comma
 _MONEY = re.compile(
-    r"\$\s?(?P<a>\d[\d,]*(?:\.\d+)?)(?P<ka>\s?k\b)?"
-    r"|\b(?P<b>\d[\d,]*(?:\.\d+)?)(?P<kb>\s?k)?\s?(?:dollars|usd|bucks)\b",
+    rf"\$\s?(?P<a>{_NUM})(?P<ka>\s?k\b)?"
+    rf"|\b(?P<b>{_NUM})(?P<kb>\s?k)?\s?(?P<unit>dollars|usd|bucks|grand)\b"
+    rf"|(?<![\w.,$/-])(?P<c>{_NUM})(?P<kc>\s?k\b)?(?![\w$/-])",
     re.IGNORECASE,
 )
 
 
-def _amount(m: re.Match[str]) -> float | None:
-    raw, k = (m["a"], m["ka"]) if m["a"] is not None else (m["b"], m["kb"])
+def _amount(m: re.Match[str]) -> tuple[float | None, bool]:
+    """(dollar value, is a bare figure with no "$" or unit)."""
+    for group, k in (("a", "ka"), ("b", "kb"), ("c", "kc")):
+        if m[group] is not None:
+            raw, thousands, bare = m[group], m[k], group == "c"
+            break
     try:
         value = float(raw.replace(",", ""))
     except ValueError:
-        return None
-    return value * 1000 if k else value
+        return None, bare
+    if thousands or (m["unit"] or "").lower() == "grand":
+        value *= 1000
+    return value, bare
 
 
 def scrub_text(text: str, budget: int) -> str:
-    """Replace any dollar amount within 10% of `budget` with [private]."""
+    """Replace any dollar amount within 10% of `budget`, and any bare figure equal to
+    it ("over my 900 limit"), with [private]."""
 
     def repl(m: re.Match[str]) -> str:
-        value = _amount(m)
-        if value is not None and abs(value - budget) <= 0.1 * budget:
+        value, bare = _amount(m)
+        if value is None:
+            return m.group(0)
+        if value == budget if bare else abs(value - budget) <= 0.1 * budget:
             return PRIVATE_MARK
         return m.group(0)
 
@@ -60,21 +73,17 @@ def generic_reason(group: GroupRequest, v: Violation, *, name_people: bool) -> s
     """Violation text without amounts, dates or dealbreaker contents.
 
     name_people=True is for the mediator (it needs to know whose constraint failed);
-    False is for anything the browser sees: budget and dealbreaker reasons then do
-    not say whose they are. Catalog and structure details carry no traveler data
-    and pass through.
+    False is for anything the browser sees, and gives the same wording as
+    constraints.public_text: budget and dealbreaker reasons then do not say whose
+    they are. Catalog and structure details carry no traveler data and pass through.
     """
+    if not name_people:
+        return public_violation_text(group, v)
     name = group.traveler(v.traveler_id).name if v.traveler_id else None
     match v.kind:
         case "budget":
-            return f"over budget for {name}" if name_people and name else (
-                "over one traveler's budget"
-            )
+            return f"over budget for {name}" if name else OVER_BUDGET
         case "dealbreaker":
-            return f"violates a dealbreaker for {name}" if name_people and name else (
-                "conflicts with someone's dealbreaker"
-            )
-        case "dates":
-            return f"dates don't fit {name}" if name else "dates don't fit the group's limits"
+            return f"violates a dealbreaker for {name}" if name else DEALBREAKER
         case _:
-            return f"{v.kind}: {v.detail}"
+            return public_violation_text(group, v)

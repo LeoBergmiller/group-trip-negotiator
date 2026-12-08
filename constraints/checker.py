@@ -54,7 +54,8 @@ def cost_for(
 ) -> CostBreakdown:
     """Per-person USD cost of `it` for one traveler.
 
-    Called by check_itinerary, the oracle and the UI. Pure code, no model calls,
+    Called by the traveler agents' prompts, the oracle and the eval dataset builder
+    (check_itinerary uses the lenient twin below). Pure code, no model calls,
     microseconds. Lodging is split evenly across `group_size`. Must never read
     prices from anywhere but `catalog`.
 
@@ -248,8 +249,8 @@ def check_itinerary(
 
     Called by the critic each round, by negotiate() on the final pick, and by evals.
     Pure code, no model calls, must run in well under 10 ms. Enforces catalog ids,
-    half/full-day duration rules, nights vs. group and destination limits,
-    lodging capacity, dates, budgets, dealbreakers and min_lodging_tier. Never
+    half/full-day duration rules, nights vs. group and destination limits, dates,
+    budgets, dealbreakers and min_lodging_tier. Never
     raises on a bad itinerary: report it as a Violation (kind="catalog" or
     "structure" for unknown ids or malformed days).
 
@@ -294,7 +295,7 @@ def _dates_private(t: TravelerProfile) -> bool:
 
 
 def _who_free(t: TravelerProfile) -> str:
-    """'Ava (Mar 1–5)', or just 'Ava' when Ava marked her dates private."""
+    """'Ava (Mar 1–5)', or just 'Ava' when Ava marked their dates private."""
     if _dates_private(t):
         return t.name
     return f"{t.name} ({_fmt_range(t.available_start, t.available_end)})"
@@ -323,12 +324,17 @@ def _dates_conflict(group: GroupRequest) -> str | None:
             f"{_fmt_range(latest.available_start, latest.available_end)}, shorter "
             f"than the {group.nights_min}-night minimum"
         )
-    if start >= end:
+    if start > end:
         return f"Dates: {_who_free(earliest)} and {_who_free(latest)} don't overlap"
     if _dates_private(latest) or _dates_private(earliest):
         return (
             "Dates: the time everyone is free is shorter than the "
             f"{group.nights_min}-night minimum"
+        )
+    if start == end:
+        return (
+            f"Dates: the only day everyone is free is {_fmt_day(start)}, shorter than "
+            f"the {group.nights_min}-night minimum"
         )
     return (
         f"Dates: everyone is free only {_fmt_range(start, end)} "

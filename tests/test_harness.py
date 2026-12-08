@@ -530,3 +530,34 @@ def test_compare_on_small_fake_files(tmp_path: Path) -> None:
         )
         == 0
     )
+
+
+def test_intake_run_reads_tokens_from_the_intake_log_line(monkeypatch) -> None:
+    import logging
+
+    from core.schemas import IntakeResult
+    from negotiator import intake
+
+    row = json.loads(h.DATASET.read_text().splitlines()[0])
+
+    async def fake_parse(name, text, *, today=None):
+        # Same format and argument count as parse_traveler's success line.
+        logging.getLogger("negotiator.intake").info(
+            "intake latency=%dms in=%d out=%d parsed=%s hedge_won=%s",
+            1200, 1500, 300, False, False,
+        )
+        return IntakeResult(questions=["When are you free?"])
+
+    monkeypatch.setattr(intake, "parse_traveler", fake_parse)
+    h._attach_capture()
+
+    async def go():
+        token = h._RUN_ID.set("t-intake")
+        try:
+            return await h.intake_run(row, 0, date(2026, 12, 3))
+        finally:
+            h._RUN_ID.reset(token)
+
+    rec = asyncio.run(go())
+    assert (rec["tokens_in"], rec["tokens_out"]) == (1500, 300)
+    assert rec["cost_usd"] > 0

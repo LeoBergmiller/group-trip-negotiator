@@ -1,7 +1,7 @@
 """Run one live negotiation on the stub catalog with 3 conflicting travelers.
 
 Run by hand (not part of pytest): uv run python scripts/run_negotiation.py
-Needs Athena's constraints/checker.py and Vertex credentials (VERTEXAI_PROJECT in .env).
+Needs Vertex credentials (VERTEXAI_PROJECT in .env).
 """
 
 import asyncio

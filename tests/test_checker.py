@@ -362,3 +362,13 @@ def test_dates_conflict_hides_private_ranges() -> None:
     )
     msg = feasible_set(g, CAT).binding_constraint
     assert msg == "Dates: the time everyone is free is shorter than the 2-night minimum"
+
+
+def test_dates_one_shared_day_is_not_called_no_overlap() -> None:
+    g = _group(
+        _t("ava", available_start=date(2027, 3, 1), available_end=date(2027, 3, 5)),
+        _t("cleo", available_start=date(2027, 3, 5), available_end=date(2027, 3, 9)),
+    )
+    assert feasible_set(g, CAT).binding_constraint == (
+        "Dates: the only day everyone is free is Mar 5, shorter than the 2-night minimum"
+    )

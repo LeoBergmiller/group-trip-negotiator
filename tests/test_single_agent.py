@@ -132,3 +132,21 @@ def test_infeasible_makes_no_call(runner, monkeypatch) -> None:
     )
     it, usage = asyncio.run(single_agent_plan(_group(), CATALOG))
     assert it is None and usage == [] and runner.prompts == []
+
+
+def test_wrong_output_type_is_retried_not_raised(monkeypatch) -> None:
+    def bad(cls, raise_if_incorrect_type=False):
+        raise TypeError("final output is a str, not Itinerary")
+
+    async def run(agent, input, **kw):  # noqa: A002
+        return SimpleNamespace(
+            final_output_as=bad,
+            context_wrapper=SimpleNamespace(
+                usage=SimpleNamespace(input_tokens=10, output_tokens=5)
+            ),
+        )
+
+    monkeypatch.setattr(Runner, "run", run)
+    monkeypatch.setattr(checker, "feasible_set", lambda group, catalog: FEASIBLE)
+    it, usage = asyncio.run(single_agent_plan(_group(), CATALOG))
+    assert it is None and len(usage) == 2  # both attempts made, nothing raised
