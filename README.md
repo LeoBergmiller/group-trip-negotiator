@@ -157,10 +157,14 @@ uv run python evals/harness.py run --suite main --k 3 --tag v2    # a variant, a
 uv run python evals/harness.py summarize --compare main main_v2   # side by side, paired by group
 ```
 
-## Catalog
+## About the catalog data
 
-8 destinations, all departing from NYC: San Juan, Chicago, Asheville, New Orleans,
-Philadelphia, Miami, Denver and the Hudson Valley. They come with 23 lodgings and 79
-activities, and every interest tag is offered in at least two destinations. Prices are
-illustrative, not live quotes, and the catalog has no seasonality: every activity is
-assumed to be available on any date.
+Our team curated the live catalog (`catalog/data/catalog.json`: 8 destinations, 23
+lodgings, 79 activities, all departing from NYC). It is not scraped or pulled from a booking
+service. Prices are typical USD estimates (round-trip travel per person, lodging per room
+per night, activities per person), not live quotes, with no seasonality. Lodging names are
+generic descriptions, not real businesses. The catalog is validated against a typed schema
+when it loads, and the checker prices every plan from it. Evals use a frozen copy of the
+original 5-city catalog (`evals/data/catalog_v1.json`), so recorded results don't change
+when the live catalog does. A production version would replace the catalog with live
+lodging and activity inventory from booking providers.
